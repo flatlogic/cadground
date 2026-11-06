@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none" color="#2563eb" stroke="currentColor" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="CADground — Open frame">
+  <title>CADground — Open frame</title>
+  <desc>An open C-shaped isometric frame. Three internal edges establish the three-dimensional form without a filled face.</desc>
+  <path d="M77 27 48 10 19 27V65L48 82 77 65" stroke-width="3.7"/>
+  <path d="M19 27 48 44 77 27M48 44V82" opacity=".54" stroke-width="3.1"/>
+</svg>

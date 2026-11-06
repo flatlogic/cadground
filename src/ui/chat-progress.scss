@@ -1,0 +1,46 @@
+.codex-chat-shell .codex-chat-conversation {
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+}
+
+.codex-chat-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px clamp(16px, 4vw, 48px) 14px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+
+  &[hidden] {
+    display: none;
+  }
+
+  &.is-unavailable {
+    color: var(--muted);
+  }
+}
+
+.codex-chat-progress-spinner {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--cg-accent, var(--cyan));
+  border-radius: 50%;
+  animation: codex-chat-progress-spin 0.8s linear infinite;
+
+  .is-unavailable & {
+    animation: none;
+    border-color: currentColor;
+  }
+}
+
+@keyframes codex-chat-progress-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .codex-chat-progress-spinner {
+    animation: none;
+  }
+}

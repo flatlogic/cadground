@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CodexChat } from "./CodexChat";
+import type { CodexStreamEvent, CodexThread, CodexTurn } from "../codex/types";
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  close = vi.fn();
+  addEventListener = vi.fn();
+  constructor(readonly url: string) { FakeEventSource.instances.push(this); }
+}
+let chat: CodexChat;
+const create = () => new CodexChat({ workspaceId: "demo", launcherHost: document.querySelector("#launcher")!,
+  panelHost: document.querySelector("#panel")!, onOpen: vi.fn(), uploadPointCloud: vi.fn() });
+beforeEach(() => {
+  vi.stubEnv("CADGROUND_LOCAL_MODE", "1");
+  vi.stubGlobal("EventSource", FakeEventSource);
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, data: [], models: [] }) })));
+  FakeEventSource.instances = [];
+  window.localStorage.clear();
+  document.body.innerHTML = '<div id="launcher"></div><div id="panel"></div>';
+});
+afterEach(() => { chat.dispose(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+describe("local AI provider selection", () => {
+  it("shows a model rejection that arrives before the new-thread response and restores the draft", async () => {
+    chat = create();
+    const access = chat as unknown as { sendMessage(): Promise<void>; handleEvent(event: CodexStreamEvent): void; fetchJson(path: string, init?: RequestInit): Promise<unknown> };
+    Object.assign(chat, { connectionUnavailable: false, streamConnected: true });
+    let reply!: (value: unknown) => void;
+    const response = new Promise(resolve => { reply = resolve; });
+    access.fetchJson = async (_path, init) => init?.method === "POST" ? response : { ok: true, data: [] };
+    document.querySelector<HTMLInputElement>("#codex-chat-model")!.value = "gpt-6-astra";
+    const input = document.querySelector<HTMLTextAreaElement>("#codex-chat-input")!;
+    input.value = "Inspect the scene";
+    const sending = access.sendMessage();
+    const turn: CodexTurn = { id: "fast-turn", status: "failed", error: { message: "Model gpt-6-astra is not configured" },
+      items: [{ type: "userMessage", id: "input", content: [{ type: "text", text: "Inspect the scene" }] }], startedAt: 1, completedAt: 2, durationMs: 1 };
+    access.handleEvent({ kind: "notification", method: "turn/completed", params: { threadId: "fast-thread", turn } });
+    const thread: CodexThread = { id: "fast-thread", name: null, preview: "Inspect", cwd: "/fixture", source: "kimi", threadSource: null,
+      createdAt: 1, updatedAt: 2, status: { type: "idle" }, turns: [] };
+    reply({ ok: true, thread, turn: { ...turn, status: "inProgress", error: null } });
+    await sending;
+    expect(document.querySelector("#codex-chat-messages")!.textContent).toContain("Model gpt-6-astra is not configured");
+    expect(input.value).toBe("Inspect the scene");
+    expect(document.querySelector<HTMLButtonElement>("#codex-chat-send")!.disabled).toBe(false);
+  });
+
+  it("waits for the first local chat open before contacting a harness", () => {
+    chat = create();
+    chat.refreshSceneBinding();
+    window.dispatchEvent(new Event("online"));
+    expect(FakeEventSource.instances).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+    chat.open();
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(fetch).toHaveBeenCalled();
+  });
+
+  it("switches HTTP and events together, clears the old conversation, and remembers the choice", async () => {
+    chat = create();
+    chat.open();
+    Object.assign(chat, { activeThreadId: "codex-thread", pendingRequests: new Map([["old", {}]]) });
+    const select = document.querySelector<HTMLSelectElement>("#codex-chat-provider")!;
+    select.value = "claude";
+    select.dispatchEvent(new Event("change"));
+    expect(FakeEventSource.instances[0]!.close).toHaveBeenCalled();
+    expect(new URL(FakeEventSource.instances.at(-1)!.url).searchParams.get("provider")).toBe("claude");
+    expect(vi.mocked(fetch).mock.calls.at(-1)![0].toString()).toContain("provider=claude");
+    expect((chat as unknown as { activeThreadId?: string }).activeThreadId).toBeUndefined();
+    expect(window.localStorage.getItem("cadground.local.aiProvider")).toBe("claude");
+    await Promise.resolve();
+    chat.dispose();
+    chat = create();
+    expect(document.querySelector<HTMLSelectElement>("#codex-chat-provider")!.value).toBe("claude");
+  });
+
+  it("does not switch providers while a turn is active", () => {
+    chat = create();
+    chat.open();
+    Object.assign(chat, { activeTurnId: "turn" });
+    const select = document.querySelector<HTMLSelectElement>("#codex-chat-provider")!;
+    select.value = "claude";
+    select.dispatchEvent(new Event("change"));
+    expect(select.value).toBe("codex");
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  it("does not expose Claude in hosted mode", () => {
+    vi.stubEnv("CADGROUND_LOCAL_MODE", "");
+    window.localStorage.setItem("cadground.local.aiProvider", "claude");
+    chat = create();
+    expect(document.querySelector("#codex-chat-provider")).toBeNull();
+    expect(new URL(FakeEventSource.instances[0]!.url).searchParams.has("provider")).toBe(false);
+  });
+});

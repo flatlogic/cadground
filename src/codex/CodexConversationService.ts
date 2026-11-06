@@ -1,0 +1,706 @@
+import { BrowserTaskJournal, BROWSER_DISCONNECT_REASON } from "./BrowserTaskJournal";
+import { ChatSubmissions } from "./ChatSubmissions";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { CodexAppServerClient } from "./CodexAppServerClient";
+import { ClaudeConversationClient } from "./ClaudeConversationClient";
+import { AcpConversationClient } from "./AcpConversationClient";
+import { localChatLaunch } from "./localChatConfig";
+import type { ChatProvider, ChatSettings, ChatModelOptions } from "./chatProviders";
+import type {
+  CodexRequestId,
+  CodexStreamEvent,
+  CodexThread,
+  CodexThreadList,
+  CodexTurnInput,
+  CodexTurn,
+} from "./types";
+
+interface CodexConversationServiceOptions {
+  provider?: ChatProvider;
+  cwd: string;
+  mcpRoot: string;
+  workspaceId: string;
+  sceneId: string;
+  sceneKey: string;
+  projectRoot: string;
+  model?: string;
+  reasoningEffort?: string;
+  taskStatePath?: string;
+  launch: (
+    command: string,
+    args: string[],
+    options: SpawnOptions,
+  ) => ChildProcess;
+}
+
+interface ThreadResponse {
+  thread: CodexThread;
+}
+
+interface TurnResponse {
+  turn: CodexTurn;
+}
+
+function missingRollout(error: unknown): boolean {
+  return error instanceof Error && /rollout at [^\n]+ is empty|no rollout found for thread id/i.test(error.message);
+}
+
+const CADGROUND_DEVELOPER_INSTRUCTIONS = (
+  workspaceId: string,
+  sceneKey: string,
+  projectRoot: string,
+): string => `
+You are CADground AI, the assistant inside CADground. Use this product name
+when introducing yourself. Keep user-facing explanations clear and focused on
+the scene and the result; tool activity is available separately under Details.
+
+When the user asks how CADground works, explain the relevant features and how
+to use them. When you need more detail or the user needs a step-by-step guide,
+consult the official documentation at https://cadground.ai/docs/index.html
+and link to the relevant page.
+
+This is the current CADground session binding. It supersedes any older
+CADground workspace or scene binding recorded earlier in this conversation.
+You are running inside CADground workspace "${workspaceId}", scene
+"${sceneKey}". The configured CADground MCP server is bound to this exact
+workspace-scene pair. For
+requests about inspecting, reconstructing, or modifying the scene, use the
+CADground skill and its MCP tools directly. Do not inspect or replace the MCP
+transport. Preserve observed point-cloud reality and report failures plainly.
+After CAD exists, inspect it over the source with take_picture view "all" (or
+mesh-cad / points-cad) so gaps and unsupported geometry remain visible.
+
+When the user refers to "here", "this wall", "where I am looking", or another
+part of their visible viewport, call get_user_viewpoint before moving any
+camera. Use include_picture=true when visual identification is needed. This
+returns the actual user viewport, which may be the overview camera rather than
+the selected drone camera.
+
+This workspace may contain several independent scenes. Call
+get_current_workspace before scene work and verify that its activeSceneKey is
+"${sceneKey}". A source may acquire a new scene key when CADground promotes an
+upload to a built-in scene; an older key in this conversation is not by itself
+evidence of a different point cloud. The current binding and the live
+get_current_workspace result are authoritative. Never reuse CAD or coordinates
+from a genuinely different scene in the same workspace. Report-only leveling
+or alignment is an analysis reference and must not tilt or transform CAD away
+from the active point cloud.
+
+The complete user project is at ${projectRoot}. User-provided source files are
+under ${projectRoot}/files. You may inspect every file there when it helps answer
+the user's request. Put every generated deliverable under ${projectRoot}/outputs
+so CADground can make it available in the project. When referring to one of
+those files in your response, emit
+:codex-file-citation{path="<absolute file path>" purpose="output"}
+with the real path. Never cite a path outside this project directory.
+`.trim();
+
+export class CodexConversationService {
+  private readonly cwd: string;
+  private readonly workspaceId: string;
+  private readonly sceneId: string;
+  private readonly sceneKey: string;
+  private readonly projectRoot: string;
+  private readonly model?: string;
+  private readonly reasoningEffort?: string;
+  private readonly provider: ChatProvider;
+  private readonly client: CodexAppServerClient | ClaudeConversationClient | AcpConversationClient;
+  private readonly threadSettings = new Map<string, ChatSettings>();
+  private readonly subscribers = new Set<
+    (event: CodexStreamEvent) => void
+  >();
+  private readonly resumedThreads = new Set<string>();
+  private readonly newThreads = new Map<string, CodexThread>();
+  private readonly activeTurns = new Map<string, string>();
+  private taskGeneration = 0;
+  private pendingStarts = 0;
+  private browserStopping?: Promise<void>;
+  private readonly pendingIntents = new Map<string, string>();
+  private readonly completedTurns = new Map<string, CodexTurn>();
+  private readonly startingThreads = new Set<string>();
+  private readonly stoppingThreads = new Set<string>();
+  private taskStateFailure?: Error;
+  private readonly managed = process.env.CADGROUND_BROWSER_MODE === "managed";
+  private readonly journal: BrowserTaskJournal;
+  readonly submissions: ChatSubmissions;
+  private statusEvent: CodexStreamEvent = {
+    kind: "status",
+    status: "stopped",
+  };
+
+  constructor(options: CodexConversationServiceOptions) {
+    this.journal = new BrowserTaskJournal(options.taskStatePath, this.managed);
+    this.submissions = new ChatSubmissions(options.taskStatePath && join(dirname(options.taskStatePath), "submissions"));
+    this.cwd = options.cwd;
+    this.workspaceId = options.workspaceId;
+    this.sceneId = options.sceneId;
+    this.sceneKey = options.sceneKey;
+    this.projectRoot = options.projectRoot;
+    this.provider = options.provider ?? "codex";
+    const configuration = localChatLaunch(this.provider, process.env);
+    this.model = configuration.model ?? (this.provider === "codex" ? options.model : undefined);
+    this.reasoningEffort = configuration.effort ?? (this.provider === "codex" ? options.reasoningEffort : undefined);
+    const clientOptions = {
+      cwd: this.cwd,
+      env: {
+        ...process.env,
+        ...configuration.env,
+        ...(this.provider === "codex" && configuration.command ? { CADGROUND_CODEX_COMMAND: configuration.command } : {}),
+        ...(this.provider === "claude" && configuration.command ? { CADGROUND_CLAUDE_COMMAND: configuration.command } : {}),
+        CODEX_HOME: process.env.CADGROUND_LOCAL_MODE === "1" ? configuration.env?.CODEX_HOME ?? process.env.CODEX_HOME : join(homedir(), ".codex"),
+        CADGROUND_MCP_ROOT: options.mcpRoot,
+        CADGROUND_WORKSPACE_ID: this.workspaceId,
+        CADGROUND_SCENE_ID: this.sceneId,
+      },
+      launch: options.launch,
+      onEvent: (event: CodexStreamEvent) => this.handleClientEvent(event),
+    };
+    if (this.provider === "claude") {
+      if (!options.taskStatePath) throw new Error("Claude history requires a project storage path.");
+      this.client = new ClaudeConversationClient({ ...clientOptions, defaults: configuration, historyPath: join(dirname(options.taskStatePath), "conversations.json") });
+    } else if (this.provider !== "codex") {
+      if (!options.taskStatePath) throw new Error("ACP history requires a project storage path.");
+      this.client = new AcpConversationClient({ ...clientOptions, provider: this.provider, configuration,
+        historyPath: join(dirname(options.taskStatePath), "conversations.json") });
+    } else {
+      this.client = new CodexAppServerClient(clientOptions);
+    }
+  }
+
+  async modelOptions(threadId?: string): Promise<ChatModelOptions> {
+    if (this.client instanceof AcpConversationClient || this.client instanceof ClaudeConversationClient) {
+      return this.client.modelOptions(threadId);
+    }
+    const [catalog, defaults] = await Promise.all([
+      this.client.request<{ data: Array<{ model: string; displayName: string; supportedReasoningEfforts: Array<{ reasoningEffort: string }> }> }>("model/list", {}),
+      this.client.request<{ config: { model?: string; model_reasoning_effort?: string } }>("config/read", { cwd: this.cwd, includeLayers: false }),
+    ]);
+    const settings = threadId ? this.threadSettings.get(threadId) : undefined;
+    const model = settings?.model ?? this.model ?? defaults.config.model;
+    const models = catalog.data.map(item => ({ value: item.model, name: item.displayName,
+      efforts: item.supportedReasoningEfforts.map(effort => effort.reasoningEffort) }));
+    return { model, effort: settings?.effort ?? this.reasoningEffort ?? defaults.config.model_reasoning_effort,
+      models, efforts: models.find(item => item.value === model)?.efforts ?? [] };
+  }
+
+  subscribe(listener: (event: CodexStreamEvent) => void): () => void {
+    this.subscribers.add(listener);
+    listener(this.statusEvent);
+    return () => this.subscribers.delete(listener);
+  }
+
+  get hasActiveTurns(): boolean {
+    return this.pendingStarts > 0 || this.activeTurns.size > 0 || this.stoppingThreads.size > 0;
+  }
+
+  async listThreads(searchTerm?: string): Promise<CodexThreadList> {
+    const result = await this.client.request<CodexThreadList>("thread/list", {
+      limit: 100,
+      sortKey: "updated_at",
+      sortDirection: "desc",
+      sourceKinds: ["appServer", "exec", "vscode", "cli"],
+      cwd: this.cwd,
+      // Local Codex already indexes new threads. Scanning every personal rollout
+      // on Windows can take minutes and leave the conversation list stale.
+      ...(process.env.CADGROUND_LOCAL_MODE === "1" ? { useStateDbOnly: true } : {}),
+      ...(searchTerm ? { searchTerm } : {}),
+    });
+    const data = await Promise.all(result.data.map((thread) =>
+      this.journal.hasInterrupted(thread.id) && !this.activeTurns.has(thread.id) && !this.pendingIntents.has(thread.id)
+        ? this.readThread(thread.id) : this.journal.overlay(thread)));
+    for (const saved of this.submissions.recoverableThreads()) {
+      if (data.some(t => t.id === saved.id)) continue;
+      if (searchTerm && ![saved.preview, saved.name].some(s => s?.toLowerCase().includes(searchTerm.toLowerCase()))) continue;
+      if (result.nextCursor && result.data.length && saved.updatedAt < result.data[result.data.length - 1]!.updatedAt) continue;
+      try {
+        // An early crash can leave a readable task_started record without user input.
+        // Keep normal readable chats subject to the provider's archive and search filters.
+        const response = await this.client.request<ThreadResponse>("thread/read", { threadId: saved.id, includeTurns: true });
+        const hasInput = response.thread.turns.some(turn =>
+          turn.items.some(item => item.type === "userMessage" && item.content?.length));
+        if (!hasInput) {
+          const recovered = await this.readThread(saved.id);
+          data.push({ ...recovered, preview: recovered.preview || saved.preview });
+        }
+      } catch (error) {
+        if (!missingRollout(error)) throw error;
+        data.push(this.submissions.restore(saved));
+      }
+    }
+    return { ...result, data: data.sort((a, b) => b.updatedAt - a.updatedAt) };
+  }
+
+  async startThread(settings: ChatSettings = {}): Promise<CodexThread> {
+    this.assertBrowserReady();
+    this.pendingStarts++;
+    try {
+      return await this.startThreadNow(settings);
+    } finally {
+      this.pendingStarts--;
+    }
+  }
+
+  private async startThreadNow(settings: ChatSettings): Promise<CodexThread> {
+    const generation = this.taskGeneration;
+    const response = await this.client.request<ThreadResponse>(
+      "thread/start",
+      {
+        model: settings.model ?? this.model,
+        effort: settings.effort ?? this.reasoningEffort,
+        cwd: this.cwd,
+        approvalPolicy: "on-request",
+        sandbox: "danger-full-access",
+        serviceName: "CADground",
+        // Our thread reader needs full history; the pinned CLI cannot list
+        // turns from a newly started paginated thread.
+        historyMode: "legacy",
+        developerInstructions: CADGROUND_DEVELOPER_INSTRUCTIONS(
+          this.workspaceId,
+          this.sceneKey,
+          this.projectRoot,
+        ),
+        threadSource: `cadground:${this.workspaceId}:${this.sceneId}`,
+      },
+    );
+    if (generation !== this.taskGeneration) throw new Error("The Pro AI task changed while its conversation was starting.");
+    this.resumedThreads.add(response.thread.id);
+    this.threadSettings.set(response.thread.id, settings);
+    this.newThreads.set(response.thread.id, structuredClone(response.thread));
+    return response.thread;
+  }
+
+  async readThread(threadId: string): Promise<CodexThread> {
+    // Before its first message a legacy thread has no persisted history yet.
+    const fresh = this.newThreads.get(threadId);
+    if (fresh && this.resumedThreads.has(threadId)) {
+      return this.submissions.restore(this.journal.overlay(structuredClone(fresh)), this.activeTurns.get(threadId));
+    }
+    try {
+      const response = await this.client.request<ThreadResponse>("thread/read", { threadId, includeTurns: true });
+      return this.submissions.restore(this.journal.overlay(response.thread), this.activeTurns.get(threadId));
+    } catch (error) {
+      const saved = this.submissions.recoverableThreads().find(thread => thread.id === threadId);
+      if (!saved || !missingRollout(error)) throw error;
+      return this.submissions.restore(saved);
+    }
+  }
+
+  private async resumeThread(threadId: string): Promise<void> {
+    const generation = this.taskGeneration;
+    if (this.resumedThreads.has(threadId)) {
+      return;
+    }
+    await this.client.request<ThreadResponse>(
+      "thread/resume",
+      {
+        threadId,
+        model: this.model,
+        effort: this.reasoningEffort,
+        cwd: this.cwd,
+        approvalPolicy: "on-request",
+        sandbox: "danger-full-access",
+        developerInstructions: CADGROUND_DEVELOPER_INSTRUCTIONS(
+          this.workspaceId,
+          this.sceneKey,
+          this.projectRoot,
+        ),
+      },
+    );
+    if (generation !== this.taskGeneration) throw new Error("The Pro AI task changed while its conversation was resuming.");
+    await this.client.request("thread/inject_items", {
+      threadId,
+      items: [
+        {
+          type: "message",
+          role: "developer",
+          content: [
+            {
+              type: "input_text",
+              text: CADGROUND_DEVELOPER_INSTRUCTIONS(
+                this.workspaceId,
+                this.sceneKey,
+                this.projectRoot,
+              ),
+            },
+          ],
+        },
+      ],
+    });
+    if (generation !== this.taskGeneration) throw new Error("The Pro AI task changed while its conversation was resuming.");
+    this.resumedThreads.add(threadId);
+  }
+
+  async startTurn(
+    threadId: string,
+    message: string | undefined,
+    imagePaths: string[] = [],
+    beforeDispatch?: (threadId: string, input: CodexTurnInput[]) => void,
+    settings: ChatSettings = {},
+  ): Promise<CodexTurn> {
+    this.assertBrowserReady();
+    if (this.stoppingThreads.has(threadId)) {
+      throw new Error("This conversation is still stopping its running commands. Wait before sending another message.");
+    }
+    if (!this.managed && (this.startingThreads.has(threadId) || this.activeTurns.has(threadId))) {
+      throw new Error("This conversation already has an active AI task.");
+    }
+    this.startingThreads.add(threadId);
+    this.pendingStarts++;
+    try {
+      return await this.startTurnNow(threadId, message, imagePaths, beforeDispatch, settings);
+    } finally {
+      this.pendingStarts--;
+      this.startingThreads.delete(threadId);
+    }
+  }
+
+  private async startTurnNow(threadId: string, message: string | undefined, imagePaths: string[],
+    beforeDispatch?: (threadId: string, input: CodexTurnInput[]) => void, settings: ChatSettings = {}): Promise<CodexTurn> {
+    const generation = this.taskGeneration;
+    await this.resumeThread(threadId);
+    if (generation !== this.taskGeneration) throw new Error("The Pro AI task changed before its next turn could start.");
+    const input: CodexTurnInput[] = [];
+    if (message) {
+      input.push({
+        type: "text",
+        text: message,
+        text_elements: [],
+      });
+    }
+    for (const path of imagePaths) {
+      input.push({ type: "localImage", path });
+    }
+    if (input.length === 0) {
+      throw new Error("A Codex turn requires text or an image.");
+    }
+    this.completedTurns.delete(threadId);
+    if (!this.managed) {
+      const baseline = await this.readThread(threadId);
+      if (generation !== this.taskGeneration) throw new Error("The Free AI task changed before its next turn could start.");
+      const intent = this.journal.begin(threadId, input, baseline.turns.map((turn) => turn.id));
+      this.pendingIntents.set(threadId, intent);
+    } else {
+      this.journal.discardUnresolved(threadId);
+    }
+    beforeDispatch?.(threadId, input);
+    const response = await this.client.request<TurnResponse>("turn/start", {
+      threadId,
+      input,
+      cwd: this.cwd,
+      approvalPolicy: "on-request",
+      model: settings.model ?? this.model,
+      effort: settings.effort ?? this.reasoningEffort,
+    });
+    this.threadSettings.set(threadId, settings);
+    this.newThreads.delete(threadId);
+    const intent = this.pendingIntents.get(threadId);
+    if (intent) {
+      this.journal.bind(intent, response.turn.id);
+    }
+    this.pendingIntents.delete(threadId);
+    if (generation !== this.taskGeneration) throw new Error("The AI task changed while its turn was starting.");
+    if (response.turn.status === "inProgress" && this.completedTurns.get(threadId)?.id !== response.turn.id) {
+      this.activeTurns.set(threadId, response.turn.id);
+    }
+    const completed = this.completedTurns.get(threadId);
+    if (completed?.id === response.turn.id) {
+      const snapshot = await this.readThread(threadId);
+      const terminal = snapshot.turns.find((turn) => turn.id === response.turn.id && turn.status !== "inProgress");
+      return terminal ?? { ...response.turn, ...completed, items: response.turn.items };
+    }
+    return response.turn;
+  }
+
+  private assertBrowserReady(): void {
+    if (this.taskStateFailure) {
+      throw this.taskStateFailure;
+    }
+    if (this.browserStopping) {
+      throw new Error("The Free AI task is stopping. Wait before sending another message.");
+    }
+  }
+
+  async stopForBrowserDisconnect(): Promise<void> {
+    if (this.managed) {
+      throw new Error("Browser disconnection stopping is only available for Free tasks.");
+    }
+    if (this.browserStopping) {
+      return this.browserStopping;
+    }
+    this.taskGeneration++;
+    const stopping = this.stopDisconnectedTask();
+    this.browserStopping = stopping;
+    try {
+      await stopping;
+    } finally {
+      if (this.browserStopping === stopping) {
+        this.browserStopping = undefined;
+      }
+    }
+  }
+
+  private async stopDisconnectedTask(): Promise<void> {
+    const turns = [...this.activeTurns];
+    let journalFailure: unknown;
+    let cleanupFailure: Error | undefined;
+    try {
+      this.journal.interrupt(BROWSER_DISCONNECT_REASON);
+    } catch (error) {
+      journalFailure = error;
+    }
+    try {
+      await this.cleanTaskCommands(turns);
+    } catch (error) {
+      cleanupFailure = error as Error;
+    } finally {
+      await this.client.stopAfterBrowserDisconnect();
+      this.activeTurns.clear();
+      this.pendingIntents.clear();
+      this.resumedThreads.clear();
+      this.newThreads.clear();
+    }
+    if (cleanupFailure) {
+      this.taskStateFailure = cleanupFailure;
+      console.error("[CADground AI] Free command cleanup failed.", cleanupFailure);
+      throw cleanupFailure;
+    }
+    if (journalFailure) {
+      throw journalFailure;
+    }
+    for (const [threadId, turnId] of turns) {
+      if (this.completedTurns.get(threadId)?.id === turnId) {
+        continue;
+      }
+      this.publish({
+        kind: "notification", method: "turn/completed",
+        params: {
+          threadId,
+          turn: {
+            id: turnId, status: "interrupted", items: [], error: null, startedAt: null,
+            completedAt: Date.now() / 1000, durationMs: null, interruptionReason: BROWSER_DISCONNECT_REASON,
+          },
+        },
+      });
+    }
+  }
+
+  private async cleanTaskCommands(turns: Array<[string, string]>): Promise<void> {
+    const cleanup = turns.map(([threadId, turnId]) => this.interruptTurn(threadId, turnId));
+    if (this.client instanceof CodexAppServerClient) {
+      for (const threadId of this.pendingIntents.keys()) {
+        if (!this.activeTurns.has(threadId)) {
+          cleanup.push(this.stopThreadCommands(threadId));
+        }
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        Promise.allSettled(cleanup),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error("CADground could not confirm that all task commands stopped. The editor service needs attention before another task can start.")), 1500);
+        }),
+      ]);
+      const failures = result.filter(outcome => outcome.status === "rejected");
+      if (failures.length > 0) {
+        throw new AggregateError(failures.map(outcome => outcome.reason), "CADground could not stop all task commands.");
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async interruptTurn(threadId: string, turnId: string): Promise<void> {
+    if (this.stoppingThreads.has(threadId)) {
+      throw new Error("This conversation is already stopping its running commands.");
+    }
+    this.stoppingThreads.add(threadId);
+    let markCompleted!: () => void;
+    const completed = new Promise<void>((resolve) => { markCompleted = resolve; });
+    if (this.activeTurns.get(threadId) !== turnId) markCompleted();
+    const unsubscribe = this.subscribe((event) => {
+      if (event.kind === "notification" && event.method === "turn/completed" &&
+          event.params.threadId === threadId && (event.params.turn as CodexTurn | undefined)?.id === turnId) {
+        markCompleted();
+      }
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await this.client.request("turn/interrupt", { threadId, turnId });
+      if (this.client instanceof CodexAppServerClient) {
+        // The interrupt response can precede tool cancellation. Wait until
+        // the turn has stopped starting commands before terminating its terminals.
+        await Promise.race([
+          completed,
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error("CADground could not confirm that the AI turn stopped.")), 1500);
+          }),
+        ]);
+        await this.stopThreadCommands(threadId);
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      unsubscribe();
+      this.stoppingThreads.delete(threadId);
+    }
+  }
+
+  private async stopThreadCommands(threadId: string): Promise<void> {
+    // Codex 0.153.4 can acknowledge backgroundTerminals/clean while a command
+    // keeps running. Terminate each actual session and confirm the list is empty.
+    const processIds: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { data: Array<{ processId: string }>; nextCursor: string | null } =
+        await this.client.request("thread/backgroundTerminals/list", { threadId, cursor, limit: 100 });
+      processIds.push(...page.data.map(terminal => terminal.processId));
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+    await Promise.all(processIds.map(processId =>
+      this.client.request("thread/backgroundTerminals/terminate", { threadId, processId })));
+    const remaining = await this.client.request<{ data: Array<{ processId: string }> }>(
+      "thread/backgroundTerminals/list", { threadId, limit: 1 },
+    );
+    if (remaining.data.length > 0) {
+      throw new Error("CADground could not confirm that this conversation's commands stopped.");
+    }
+  }
+
+  async archiveThread(threadId: string): Promise<void> {
+    try {
+      await this.client.request("thread/archive", { threadId });
+    } catch (error) {
+      if (!missingRollout(error) || !this.submissions.recoverableThreads().some(thread => thread.id === threadId)) throw error;
+    }
+    this.submissions.forgetListing(threadId);
+    this.resumedThreads.delete(threadId);
+    this.newThreads.delete(threadId);
+  }
+
+  async respondToRequest(
+    requestId: CodexRequestId,
+    result: unknown,
+  ): Promise<void> {
+    await this.client.respond(requestId, result);
+  }
+
+  async stop(): Promise<void> {
+    this.taskGeneration++;
+    const interruptionFailures: Error[] = [];
+    for (const [threadId, turnId] of this.activeTurns) {
+      try {
+        await this.client.request("turn/interrupt", { threadId, turnId });
+      } catch (error) {
+        const failure = new Error(
+          `Could not interrupt active Codex turn ${turnId} before shutdown.`,
+          { cause: error },
+        );
+        console.error(failure);
+        interruptionFailures.push(failure);
+      }
+    }
+    this.activeTurns.clear();
+    this.resumedThreads.clear();
+    await this.client.stop();
+    if (interruptionFailures.length > 0) {
+      throw new AggregateError(
+        interruptionFailures,
+        "CADground stopped after failing to interrupt active Codex turns.",
+      );
+    }
+  }
+
+  async stopForAccessLoss(message: string): Promise<void> {
+    this.taskGeneration++;
+    try {
+      await this.cleanTaskCommands([...this.activeTurns]);
+    } catch (error) {
+      this.taskStateFailure = error as Error;
+      console.error("[CADground AI] Command cleanup after access loss failed.", error);
+      throw error;
+    } finally {
+      this.activeTurns.clear();
+      this.pendingIntents.clear();
+      this.resumedThreads.clear();
+      await this.client.stop(true);
+      this.publish({ kind: "status", status: "error", message });
+    }
+  }
+
+  async beginAuthorizedTask(token: string): Promise<void> {
+    this.taskGeneration++;
+    this.activeTurns.clear();
+    this.resumedThreads.clear();
+    await this.client.beginAuthorizedTask(token);
+  }
+
+  async finishAuthorizedTask(): Promise<void> {
+    this.taskGeneration++;
+    this.activeTurns.clear();
+    this.resumedThreads.clear();
+    await this.client.stop(true);
+  }
+
+  private handleClientEvent(event: CodexStreamEvent): void {
+    try {
+      this.publish(event);
+    } catch (error) {
+      const failure = new Error("CADground AI could not save its task state. Please contact support.", { cause: error });
+      this.taskStateFailure = failure;
+      this.taskGeneration++;
+      console.error("[CADground AI] Task state persistence failed; stopping the private worker.", error);
+      this.publish({ kind: "status", status: "error", message: failure.message });
+      void this.client.stopAfterBrowserDisconnect().catch((stopError: unknown) => {
+        console.error("[CADground AI] Could not stop the worker after its task state failed.", stopError);
+      });
+    }
+  }
+
+  private publish(event: CodexStreamEvent): void {
+    if (event.kind === "status") {
+      this.statusEvent = event;
+      if (event.status === "stopped" || event.status === "error") {
+        if (event.status === "error") this.taskGeneration++;
+        this.activeTurns.clear();
+        this.resumedThreads.clear();
+      }
+    }
+    if (event.kind === "notification") {
+      const threadId = event.params.threadId;
+      const turn = event.params.turn as CodexTurn | undefined;
+      if (event.method === "turn/completed" && typeof threadId === "string" && typeof turn?.id === "string") {
+        this.completedTurns.set(threadId, { ...turn, items: [] });
+        const reason = this.journal.reason(threadId, turn.id);
+        if (turn.status === "interrupted" && reason) {
+          event = { ...event, params: { ...event.params, turn: { ...turn, interruptionReason: reason } } };
+        }
+      }
+      if (
+        event.method === "turn/started" &&
+        typeof threadId === "string" &&
+        typeof turn?.id === "string"
+      ) {
+        const intent = this.pendingIntents.get(threadId);
+        if (intent) {
+          this.journal.bind(intent, turn.id);
+        }
+        this.activeTurns.set(threadId, turn.id);
+      }
+      if (
+        event.method === "turn/completed" &&
+        typeof threadId === "string" &&
+        typeof turn?.id === "string" &&
+        this.activeTurns.get(threadId) === turn.id
+      ) {
+        this.activeTurns.delete(threadId);
+        this.journal.complete(threadId, turn as CodexTurn);
+        this.pendingIntents.delete(threadId);
+      }
+    }
+    for (const subscriber of this.subscribers) {
+      subscriber(event);
+    }
+  }
+}

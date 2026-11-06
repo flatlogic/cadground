@@ -1,0 +1,9 @@
+Optelos survey examples for CADground
+
+DTL01052 telecom tower, Viaero 0423 guyed tower, Transmission tower 22, and Hotel Alba Tampa.
+
+Provided by Optelos. Used with permission as examples on CADground.
+No Creative Commons or other open redistribution license is asserted.
+
+The point clouds were converted to COPC for progressive display. All source points are retained.
+The original survey names, hashes, and point counts are recorded in the accompanying manifests.

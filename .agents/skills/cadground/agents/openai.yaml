@@ -1,0 +1,4 @@
+interface:
+  display_name: "CADground"
+  short_description: "Reconstruct point clouds without invented geometry"
+  default_prompt: "Use $cadground to reconstruct this point cloud from observed reality."

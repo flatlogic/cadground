@@ -1,0 +1,50 @@
+@use 'primitives' as ui;
+
+a.cg-help-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  min-width: var(--cg-control-compact);
+  min-height: var(--cg-control-compact);
+  padding: 4px;
+  border-radius: var(--cg-radius-control);
+  color: var(--cg-muted);
+  font: var(--cg-weight-control) var(--cg-text-control) / 1.4 var(--cg-font);
+  vertical-align: middle;
+  text-decoration: none;
+
+  > svg {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  &.cg-help-link--text {
+    color: var(--cg-accent);
+  }
+  &:hover {
+    color: var(--cg-accent-hover);
+    background: var(--cg-selected);
+  }
+  &:focus-visible {
+    @include ui.focus;
+  }
+  @media (pointer: coarse) {
+    min-width: var(--cg-touch-target);
+    min-height: var(--cg-touch-target);
+  }
+}
+
+.cg-help-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-block: 8px;
+}

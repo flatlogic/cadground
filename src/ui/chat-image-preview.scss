@@ -1,0 +1,54 @@
+.codex-chat-message-content a.is-project-file.codex-chat-message-image {
+  display: grid;
+  padding: 0;
+  background: var(--cg-surface);
+  margin-top: 0.5rem;
+  max-width: min(22rem, 100%);
+
+  &:focus-visible {
+    outline: 2px solid var(--cg-accent);
+    outline-offset: 3px;
+  }
+
+  img[hidden] {
+    display: none;
+  }
+}
+
+.codex-chat-image-preview {
+  width: min(70rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1rem;
+  border: 1px solid var(--cg-control-line);
+  border-radius: var(--cg-radius-dialog);
+  background: var(--cg-surface);
+  color: var(--cg-ink);
+
+  &::backdrop {
+    background: rgb(19 31 39 / 48%);
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+
+  strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    max-height: calc(100dvh - 9rem);
+    object-fit: contain;
+  }
+
+  img[hidden] {
+    display: none;
+  }
+}

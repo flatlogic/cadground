@@ -1,0 +1,93 @@
+// These mixins style existing semantic controls; they do not add markup or behavior.
+@mixin focus {
+  outline: 2px solid var(--cg-accent);
+  outline-offset: 3px;
+}
+
+@mixin control($height: var(--cg-control-height)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cg-space-2);
+  min-height: $height;
+  padding: 0 var(--cg-space-3);
+  border: 1px solid var(--cg-control-line);
+  border-radius: var(--cg-radius-control);
+  background: var(--cg-surface);
+  color: var(--cg-ink);
+  font: var(--cg-weight-control) var(--cg-text-control) / 1.4 var(--cg-font);
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--cg-duration),
+    border-color var(--cg-duration),
+    color var(--cg-duration);
+
+  &:hover:not(:disabled) {
+    background: var(--cg-canvas);
+    border-color: var(--cg-muted);
+  }
+  &:focus-visible {
+    @include focus;
+  }
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  @media (pointer: coarse) {
+    min-height: var(--cg-touch-target);
+  }
+}
+
+@mixin primary {
+  background: var(--cg-accent);
+  border-color: var(--cg-accent);
+  color: var(--cg-surface);
+  &:hover:not(:disabled) {
+    background: var(--cg-accent-hover);
+    border-color: var(--cg-accent-hover);
+  }
+}
+
+@mixin field($height: var(--cg-control-height)) {
+  min-width: 0;
+  min-height: $height;
+  padding: 8px 12px;
+  border: 1px solid var(--cg-control-line);
+  border-radius: var(--cg-radius-control);
+  background: var(--cg-surface);
+  color: var(--cg-ink);
+  font: 400 var(--cg-text-body) / 1.5 var(--cg-font);
+  &::placeholder {
+    color: var(--cg-muted);
+    opacity: 1;
+  }
+  &:hover:not(:disabled) {
+    border-color: var(--cg-muted);
+  }
+  &:focus-visible {
+    @include focus;
+    border-color: var(--cg-accent);
+  }
+  &[aria-invalid='true'] {
+    border-color: var(--cg-danger);
+  }
+  &:disabled {
+    background: var(--cg-canvas);
+    color: var(--cg-muted);
+    cursor: not-allowed;
+  }
+  &[readonly] {
+    background: var(--cg-canvas);
+  }
+  @media (pointer: coarse) {
+    min-height: var(--cg-touch-target);
+  }
+}
+
+@mixin panel {
+  border: 1px solid var(--cg-line);
+  border-radius: var(--cg-radius-panel);
+  background: var(--cg-surface);
+}

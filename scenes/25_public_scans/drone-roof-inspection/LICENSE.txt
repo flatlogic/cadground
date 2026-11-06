@@ -1,0 +1,19 @@
+Drone Roof Inspection
+By Mario Lyubenov
+Author: https://sketchfab.com/MarioLyubenov
+Source: https://sketchfab.com/3d-models/drone-roof-inspection-59b7af88553148d88d1fff5dc6d7df28
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The publisher's model record permits downloads and identifies this license.
+Checked on 2026-11-04.
+
+Commercial use, redistribution and adaptation are permitted under this
+license. Preserve credit, the source and license links, and indicate changes.
+The creator does not endorse CADground. The model's CC BY license remains
+applicable when it is included in a CADground project or distributed separately.
+
+CADground preparation: unmodified official Sketchfab GLB download with
+4k textures. Geometry kept as supplied in the official GLB.
+Gallery thumbnails are rendered from this mesh by CADground.
+Original measured point-cloud data is not included.

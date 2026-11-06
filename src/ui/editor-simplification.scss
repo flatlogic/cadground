@@ -1,0 +1,29 @@
+// Keep the controls for existing scene rendering and agent-created geometry,
+// but do not expose the inventory or manual geometry editors in the UI.
+.inventory-panel[hidden],
+.tool-section[hidden] {
+  display: none;
+}
+
+.scene-source-label {
+  color: var(--cg-muted);
+  font-size: var(--cg-text-meta);
+  font-weight: 600;
+}
+
+.scene-source-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cg-ink);
+  font-size: var(--cg-text-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Keep the source caption below the existing layer toolbar when the chat
+// narrows the viewport; otherwise it covers Mesh / Points / CAD.
+@media (min-width: 761px) {
+  .stage-overlay-top {
+    top: 108px;
+  }
+}

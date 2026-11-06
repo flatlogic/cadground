@@ -1,0 +1,36 @@
+.codex-chat-sidebar:has(.codex-chat-provider) {
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+}
+
+.codex-chat-provider {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+
+  select, input {
+    width: 100%;
+    min-width: 0;
+    padding: 0.5rem;
+    color: inherit;
+    background: var(--cg-surface, white);
+    border: 1px solid var(--cg-line);
+    border-radius: 0.25rem;
+    font: inherit;
+  }
+
+  small { overflow-wrap: anywhere; }
+}
+
+@container (max-width: 420px) {
+  .codex-chat-layout:has(.codex-chat-provider) {
+    grid-template-rows: 220px minmax(0, 1fr);
+  }
+
+  .codex-chat-sidebar:has(.codex-chat-provider) {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .codex-chat-provider {
+    grid-column: 1 / -1;
+  }
+}

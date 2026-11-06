@@ -1,0 +1,47 @@
+.codex-chat-resize-handle {
+  display: none;
+}
+
+@media (min-width: 761px) {
+  .workspace > .codex-chat-panel-host {
+    position: relative;
+    box-sizing: border-box;
+    width: var(--chat-panel-width, 720px);
+    padding-right: 7px;
+  }
+
+  .codex-chat-resize-handle {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 2;
+    display: block;
+    width: 7px;
+    cursor: col-resize;
+    touch-action: none;
+
+    &::after {
+      position: absolute;
+      inset: 0 3px;
+      content: "";
+      background: var(--cg-line, #dbe2e8);
+    }
+
+    &:hover::after,
+    &:focus-visible::after,
+    .is-resizing-chat &::after {
+      inset-inline: 2px;
+      background: var(--cg-accent, #2563eb);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--cg-accent, #2563eb);
+      outline-offset: -2px;
+    }
+  }
+
+  .workspace.is-resizing-chat,
+  .workspace.is-resizing-chat * {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+}

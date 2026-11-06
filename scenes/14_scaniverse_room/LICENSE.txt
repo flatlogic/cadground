@@ -1,0 +1,22 @@
+Room scan 3D point cloud
+Creator: Scaniverse
+Creator profile: https://sketchfab.com/scaniverse
+Source: https://sketchfab.com/3d-models/room-scan-3d-point-cloud-a40070a716054773bc39adbe4811e186
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+License terms: https://creativecommons.org/licenses/by-sa/4.0/
+Legal code: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+The original PLY contains 681,270 points and is redistributed unchanged.
+CADground's gallery preview is a rendering of this scan, also provided under
+CC BY-SA 4.0. Scaniverse does not endorse CADground.
+
+Commercial use is permitted. Credit Scaniverse, link to the source and license,
+and identify your changes. If you share adaptations of this scan, provide them
+under CC BY-SA 4.0 or a compatible license as permitted by its terms. Do not
+impose additional restrictions on the licensed material. These terms apply to
+the scan and its adaptations; this notice does not license the CADground code.
+
+License checked on 2026-11-04 against the publisher's Sketchfab API record:
+https://api.sketchfab.com/v3/models/a40070a716054773bc39adbe4811e186
+The local PLY matches the file in the original downloaded archive.
+PLY SHA-256: fb220973f3a1ae113651b37d8d2c695ba3ee220cd9357490aa022663e4203e36

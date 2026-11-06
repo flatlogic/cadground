@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Uploads QA — local fixture with fake agent</title>
+<link rel="stylesheet" href="../src/design-system/foundation.scss">
+<link rel="stylesheet" href="../src/styles.scss">
+<main id="app">
+  <aside id="launcher" class="tool-rail"></aside>
+  <section id="files-panel" hidden></section>
+  <section id="chat-panel" hidden></section>
+</main>
+<script type="module">
+  import { WorkspaceFiles } from '../src/ui/WorkspaceFiles.ts';
+  import { CodexChat } from '../src/ui/CodexChat.ts';
+  import { sessionHubUrl } from '../src/runtimeUrls.ts';
+  const host=document.querySelector('#launcher');
+  const files=new WorkspaceFiles({workspaceId:'default',launcherHost:host,panelHost:document.querySelector('#files-panel'),onOpen:()=>chat.close()});
+  const chat=new CodexChat({workspaceId:'default',launcherHost:host,panelHost:document.querySelector('#chat-panel'),onOpen:()=>files.close(),
+    uploadPointCloud:async file=>{
+      const response=await fetch(sessionHubUrl('/project-scene'),{method:'POST',body:JSON.stringify({filename:file.name})});
+      const body=await response.json();
+      if (!response.ok || !body.previewAvailable) throw new Error(body.error || 'The source has no scene preview.');
+      return {name:file.name,id:body.id,pointCount:body.conversion.preview.pointCount,sampled:false};
+    }});
+  files.open();
+  window.addEventListener('pagehide',()=>{files.dispose();chat.dispose();});
+</script>
+</html>

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Files PDF preview regression</title>
+<style>
+  :root { --text:#172d3a; --muted:#536775; --border:#d5dfe5; font:14px Arial,sans-serif; }
+  body { margin:0; background:white; }
+  #panel { height:95vh; width:100%; position:static; }
+</style>
+<div id="launcher"></div><div id="panel" hidden></div>
+<script type="module">
+  import { WorkspaceFiles } from '../src/ui/WorkspaceFiles.ts';
+  const files = new WorkspaceFiles({ workspaceId:'default', launcherHost:document.querySelector('#launcher'),
+    panelHost:document.querySelector('#panel'), onOpen(){} });
+  files.open();
+</script>
+</html>

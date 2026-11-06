@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>C09 QA — local fake AI</title>
+<link rel="stylesheet" href="../src/design-system/foundation.scss">
+<link rel="stylesheet" href="../src/styles.scss">
+<main id="app"><aside id="launcher" class="tool-rail"></aside><section id="chat-panel" hidden></section></main>
+<script type="module">
+  import { CodexChat } from '../src/ui/CodexChat.ts';
+  const chat=new CodexChat({workspaceId:'default',launcherHost:document.querySelector('#launcher'),panelHost:document.querySelector('#chat-panel'),onOpen:()=>{},uploadPointCloud:async()=>{throw new Error('Use the uploads fixture for scene imports.');}});
+  chat.open();
+  window.addEventListener('pagehide',()=>chat.dispose());
+</script>
+</html>

@@ -1,0 +1,698 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-09-17T18:40:19.504Z",
+  "status": "ready",
+  "source": {
+    "name": "transmission-tower-22.copc.laz",
+    "format": "LAZ",
+    "byteLength": 262494440,
+    "sha256": "7e354b7db2f7e1f32232a3c38e12277a2f7d1b1397d7098d7627363df1bc1237",
+    "files": [
+      {
+        "path": "source/transmission-tower-22.copc.laz",
+        "byteLength": 262494440,
+        "sha256": "7e354b7db2f7e1f32232a3c38e12277a2f7d1b1397d7098d7627363df1bc1237",
+        "role": "primary"
+      }
+    ],
+    "authoritative": true
+  },
+  "backend": {
+    "name": "pdal",
+    "version": "2.9.0 (git-version: 69639b)",
+    "notes": [
+      "PDAL converted every authoritative LAS/LAZ source point into one verified COPC hierarchy.",
+      "Prepared for CADground demos from every source point. Original survey provenance is recorded in inspection.metadata.originalSurvey."
+    ]
+  },
+  "inspection": {
+    "pointCount": 52294655,
+    "dimensions": [
+      {
+        "sourceName": "X",
+        "previewName": "X",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Y",
+        "previewName": "Y",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Z",
+        "previewName": "Z",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Intensity",
+        "previewName": "Intensity",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ReturnNumber",
+        "previewName": "ReturnNumber",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "NumberOfReturns",
+        "previewName": "NumberOfReturns",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ScanDirectionFlag",
+        "previewName": "ScanDirectionFlag",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "EdgeOfFlightLine",
+        "previewName": "EdgeOfFlightLine",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Classification",
+        "previewName": "Classification",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Synthetic",
+        "previewName": "Synthetic",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "KeyPoint",
+        "previewName": "KeyPoint",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Withheld",
+        "previewName": "Withheld",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Overlap",
+        "previewName": "Overlap",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ScanAngleRank",
+        "previewName": "ScanAngleRank",
+        "scalarType": "floating",
+        "byteSize": 4,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "UserData",
+        "previewName": "UserData",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "PointSourceId",
+        "previewName": "PointSourceId",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "GpsTime",
+        "previewName": "GpsTime",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ScanChannel",
+        "previewName": "ScanChannel",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Red",
+        "previewName": "Red",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Green",
+        "previewName": "Green",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Blue",
+        "previewName": "Blue",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      }
+    ],
+    "bounds": {
+      "min": [
+        557781.1946,
+        4393892.556,
+        191.6850157
+      ],
+      "max": [
+        557813.7899,
+        4393930.317,
+        235.2416952
+      ]
+    },
+    "metadata": {
+      "builtinSceneId": "transmission-tower-22",
+      "sourceTileCount": 2,
+      "pdalSummary": {
+        "file_size": 262494440,
+        "filename": "transmission-tower-22.copc.laz",
+        "now": "2026-09-17T20:40:18+0200",
+        "pdal_version": "2.9.0 (git-version: 69639b)",
+        "reader": "readers.copc",
+        "summary": {
+          "bounds": {
+            "maxx": 557813.7898,
+            "maxy": 4393930.317,
+            "maxz": 235.2415582,
+            "minx": 557781.1946,
+            "miny": 4393892.556,
+            "minz": 191.6850724
+          },
+          "dimensions": "X, Y, Z, Intensity, ReturnNumber, NumberOfReturns, ScanDirectionFlag, EdgeOfFlightLine, Classification, Synthetic, KeyPoint, Withheld, Overlap, ScanAngleRank, UserData, PointSourceId, GpsTime, ScanChannel, Red, Green, Blue",
+          "num_points": 52294655,
+          "srs": {
+            "compoundwkt": "PROJCS[\"WGS 84 / UTM zone 16N\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4326\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-87],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"32616\"]]",
+            "horizontal": "PROJCS[\"WGS 84 / UTM zone 16N\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4326\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-87],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"32616\"]]",
+            "isgeocentric": false,
+            "isgeographic": false,
+            "json": {
+              "type": "ProjectedCRS",
+              "name": "WGS 84 / UTM zone 16N",
+              "base_crs": {
+                "type": "GeographicCRS",
+                "name": "WGS 84",
+                "datum": {
+                  "type": "GeodeticReferenceFrame",
+                  "name": "World Geodetic System 1984",
+                  "ellipsoid": {
+                    "name": "WGS 84",
+                    "semi_major_axis": 6378137,
+                    "inverse_flattening": 298.257223563
+                  }
+                },
+                "coordinate_system": {
+                  "subtype": "ellipsoidal",
+                  "axis": [
+                    {
+                      "name": "Geodetic latitude",
+                      "abbreviation": "Lat",
+                      "direction": "north",
+                      "unit": "degree"
+                    },
+                    {
+                      "name": "Geodetic longitude",
+                      "abbreviation": "Lon",
+                      "direction": "east",
+                      "unit": "degree"
+                    }
+                  ]
+                },
+                "id": {
+                  "authority": "EPSG",
+                  "code": 4326
+                }
+              },
+              "conversion": {
+                "name": "UTM zone 16N",
+                "method": {
+                  "name": "Transverse Mercator",
+                  "id": {
+                    "authority": "EPSG",
+                    "code": 9807
+                  }
+                },
+                "parameters": [
+                  {
+                    "name": "Latitude of natural origin",
+                    "value": 0,
+                    "unit": "degree",
+                    "id": {
+                      "authority": "EPSG",
+                      "code": 8801
+                    }
+                  },
+                  {
+                    "name": "Longitude of natural origin",
+                    "value": -87,
+                    "unit": "degree",
+                    "id": {
+                      "authority": "EPSG",
+                      "code": 8802
+                    }
+                  },
+                  {
+                    "name": "Scale factor at natural origin",
+                    "value": 0.9996,
+                    "unit": "unity",
+                    "id": {
+                      "authority": "EPSG",
+                      "code": 8805
+                    }
+                  },
+                  {
+                    "name": "False easting",
+                    "value": 500000,
+                    "unit": "metre",
+                    "id": {
+                      "authority": "EPSG",
+                      "code": 8806
+                    }
+                  },
+                  {
+                    "name": "False northing",
+                    "value": 0,
+                    "unit": "metre",
+                    "id": {
+                      "authority": "EPSG",
+                      "code": 8807
+                    }
+                  }
+                ]
+              },
+              "coordinate_system": {
+                "subtype": "Cartesian",
+                "axis": [
+                  {
+                    "name": "Easting",
+                    "abbreviation": "",
+                    "direction": "east",
+                    "unit": "metre"
+                  },
+                  {
+                    "name": "Northing",
+                    "abbreviation": "",
+                    "direction": "north",
+                    "unit": "metre"
+                  }
+                ]
+              },
+              "id": {
+                "authority": "EPSG",
+                "code": 32616
+              }
+            },
+            "prettycompoundwkt": "PROJCS[\"WGS 84 / UTM zone 16N\",\n    GEOGCS[\"WGS 84\",\n        DATUM[\"WGS_1984\",\n            SPHEROID[\"WGS 84\",6378137,298.257223563,\n                AUTHORITY[\"EPSG\",\"7030\"]],\n            AUTHORITY[\"EPSG\",\"6326\"]],\n        PRIMEM[\"Greenwich\",0,\n            AUTHORITY[\"EPSG\",\"8901\"]],\n        UNIT[\"degree\",0.0174532925199433,\n            AUTHORITY[\"EPSG\",\"9122\"]],\n        AUTHORITY[\"EPSG\",\"4326\"]],\n    PROJECTION[\"Transverse_Mercator\"],\n    PARAMETER[\"latitude_of_origin\",0],\n    PARAMETER[\"central_meridian\",-87],\n    PARAMETER[\"scale_factor\",0.9996],\n    PARAMETER[\"false_easting\",500000],\n    PARAMETER[\"false_northing\",0],\n    UNIT[\"metre\",1,\n        AUTHORITY[\"EPSG\",\"9001\"]],\n    AXIS[\"Easting\",EAST],\n    AXIS[\"Northing\",NORTH],\n    AUTHORITY[\"EPSG\",\"32616\"]]",
+            "prettywkt": "PROJCS[\"WGS 84 / UTM zone 16N\",\n    GEOGCS[\"WGS 84\",\n        DATUM[\"WGS_1984\",\n            SPHEROID[\"WGS 84\",6378137,298.257223563,\n                AUTHORITY[\"EPSG\",\"7030\"]],\n            AUTHORITY[\"EPSG\",\"6326\"]],\n        PRIMEM[\"Greenwich\",0,\n            AUTHORITY[\"EPSG\",\"8901\"]],\n        UNIT[\"degree\",0.0174532925199433,\n            AUTHORITY[\"EPSG\",\"9122\"]],\n        AUTHORITY[\"EPSG\",\"4326\"]],\n    PROJECTION[\"Transverse_Mercator\"],\n    PARAMETER[\"latitude_of_origin\",0],\n    PARAMETER[\"central_meridian\",-87],\n    PARAMETER[\"scale_factor\",0.9996],\n    PARAMETER[\"false_easting\",500000],\n    PARAMETER[\"false_northing\",0],\n    UNIT[\"metre\",1,\n        AUTHORITY[\"EPSG\",\"9001\"]],\n    AXIS[\"Easting\",EAST],\n    AXIS[\"Northing\",NORTH],\n    AUTHORITY[\"EPSG\",\"32616\"]]",
+            "proj4": "+proj=utm +zone=16 +datum=WGS84 +units=m +no_defs",
+            "units": {
+              "horizontal": "metre",
+              "vertical": ""
+            },
+            "vertical": "",
+            "wkt": "PROJCS[\"WGS 84 / UTM zone 16N\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4326\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-87],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"32616\"]]"
+          }
+        }
+      },
+      "pdalSchema": {
+        "file_size": 262494440,
+        "filename": "transmission-tower-22.copc.laz",
+        "now": "2026-09-17T20:40:18+0200",
+        "pdal_version": "2.9.0 (git-version: 69639b)",
+        "reader": "readers.copc",
+        "schema": {
+          "dimensions": [
+            {
+              "name": "X",
+              "size": 8,
+              "type": "floating"
+            },
+            {
+              "name": "Y",
+              "size": 8,
+              "type": "floating"
+            },
+            {
+              "name": "Z",
+              "size": 8,
+              "type": "floating"
+            },
+            {
+              "name": "Intensity",
+              "size": 2,
+              "type": "unsigned"
+            },
+            {
+              "name": "ReturnNumber",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "NumberOfReturns",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "ScanDirectionFlag",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "EdgeOfFlightLine",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "Classification",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "Synthetic",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "KeyPoint",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "Withheld",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "Overlap",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "ScanAngleRank",
+              "size": 4,
+              "type": "floating"
+            },
+            {
+              "name": "UserData",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "PointSourceId",
+              "size": 2,
+              "type": "unsigned"
+            },
+            {
+              "name": "GpsTime",
+              "size": 8,
+              "type": "floating"
+            },
+            {
+              "name": "ScanChannel",
+              "size": 1,
+              "type": "unsigned"
+            },
+            {
+              "name": "Red",
+              "size": 2,
+              "type": "unsigned"
+            },
+            {
+              "name": "Green",
+              "size": 2,
+              "type": "unsigned"
+            },
+            {
+              "name": "Blue",
+              "size": 2,
+              "type": "unsigned"
+            }
+          ]
+        }
+      },
+      "originalSurvey": {
+        "name": "transmission-tower-pointcloud-and-mesh.zip",
+        "format": "ARCHIVE",
+        "byteLength": 630742613,
+        "sha256": "ed9cd40ba4411f69f7e004e4f7ea55d7708c3a13ca3787b7d19634ae7ff61cfe"
+      }
+    }
+  },
+  "preview": {
+    "path": "source/transmission-tower-22.copc.laz",
+    "name": "transmission-tower-22.copc.laz",
+    "format": "COPC",
+    "byteLength": 262494440,
+    "sha256": "7e354b7db2f7e1f32232a3c38e12277a2f7d1b1397d7098d7627363df1bc1237",
+    "pointCount": 52294655,
+    "sourcePointCount": 52294655,
+    "sampled": false,
+    "sampleStep": 1,
+    "dimensions": [
+      {
+        "sourceName": "X",
+        "previewName": "X",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Y",
+        "previewName": "Y",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Z",
+        "previewName": "Z",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Intensity",
+        "previewName": "Intensity",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ReturnNumber",
+        "previewName": "ReturnNumber",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "NumberOfReturns",
+        "previewName": "NumberOfReturns",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ScanDirectionFlag",
+        "previewName": "ScanDirectionFlag",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "EdgeOfFlightLine",
+        "previewName": "EdgeOfFlightLine",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Classification",
+        "previewName": "Classification",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Synthetic",
+        "previewName": "Synthetic",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "KeyPoint",
+        "previewName": "KeyPoint",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Withheld",
+        "previewName": "Withheld",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Overlap",
+        "previewName": "Overlap",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ScanAngleRank",
+        "previewName": "ScanAngleRank",
+        "scalarType": "floating",
+        "byteSize": 4,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "UserData",
+        "previewName": "UserData",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "PointSourceId",
+        "previewName": "PointSourceId",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "GpsTime",
+        "previewName": "GpsTime",
+        "scalarType": "floating",
+        "byteSize": 8,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "ScanChannel",
+        "previewName": "ScanChannel",
+        "scalarType": "unsigned",
+        "byteSize": 1,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Red",
+        "previewName": "Red",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Green",
+        "previewName": "Green",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      },
+      {
+        "sourceName": "Blue",
+        "previewName": "Blue",
+        "scalarType": "unsigned",
+        "byteSize": 2,
+        "preservedInPreview": true,
+        "note": "Preserved in the full-point COPC artifact."
+      }
+    ],
+    "coordinateTransform": {
+      "localized": true,
+      "sourceOrigin": [
+        557797.4922,
+        4393911.4365,
+        191.6851153
+      ],
+      "sourceFromPreview": {
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation": [
+          557797.4922,
+          4393911.4365,
+          191.6851153
+        ]
+      }
+    }
+  },
+  "extractedArtifacts": [],
+  "preservation": {
+    "sourceBytesCopiedVerbatim": true,
+    "sourceIsAuthoritative": true,
+    "previewIsDerived": false
+  },
+  "warnings": [],
+  "losses": []
+}
