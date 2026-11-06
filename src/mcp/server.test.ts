@@ -173,6 +173,38 @@ describe("MCP user viewpoint", () => {
   });
 });
 
+describe("MCP model-only pictures", () => {
+  const picture = {
+    pictureId: "cad-viewport", width: 1, height: 1, modelRevision: 1,
+    dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7xkAAAAASUVORK5CYII=",
+    fieldOfViewDegrees: 45, visibility: { cad: true, pointCloud: false },
+    coordinates: { units: "meters", handedness: "right", upAxis: "Z" },
+    scene: { source: { kind: "model" }, pointCloud: { pointCount: 0 } },
+    visibleObjects: [{ kind: "mesh", id: "imported-wall" }],
+    geometry: { sample: [] },
+  };
+
+  it("returns the CAD PNG and visible objects without point-file links", async () => {
+    harness.call.mockResolvedValueOnce(picture);
+    const result = await call("take_picture", { include_image: true });
+    expect(data(result)).toMatchObject({
+      visibleObjects: picture.visibleObjects,
+      geometry: { sampleCount: 0 },
+    });
+    expect(result.content.filter(item => item.type === "resource_link")).toHaveLength(1);
+    expect(result.content).toContainEqual(expect.objectContaining({ type: "image", mimeType: "image/png" }));
+  });
+
+  it("still rejects scan pictures with missing point evidence", async () => {
+    harness.call.mockResolvedValueOnce({
+      ...picture, scene: { source: { kind: "shared-file" }, pointCloud: { pointCount: 10 } },
+    });
+    const result = await call("take_picture", {});
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("incomplete point-cloud evidence") });
+  });
+});
+
 describe("MCP model import", () => {
   it("sends explicit scale and placement to the browser importer", async () => {
     const imported = engine.addImportedModel({

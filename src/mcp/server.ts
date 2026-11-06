@@ -2284,11 +2284,15 @@ const persistCameraCapture = async (
     !capture.scene ||
     !capture.coordinates ||
     !capture.geometry ||
-    !Array.isArray(capture.geometry.sample) ||
-    !capture.geometry.scenePoints ||
-    !capture.geometry.visiblePoints
+    !Array.isArray(capture.geometry.sample)
   ) {
     throw new Error("The browser did not return a calibrated PNG capture.");
+  }
+  const { scenePoints, visiblePoints } = capture.geometry;
+  const modelOnly = capture.scene.source?.kind === "model" &&
+    capture.scene.pointCloud?.pointCount === 0 && capture.geometry.sample.length === 0;
+  if (modelOnly ? scenePoints || visiblePoints : !scenePoints || !visiblePoints) {
+    throw new Error("The browser returned incomplete point-cloud evidence for this picture.");
   }
 
   const png = Buffer.from(capture.dataUrl.split(",", 2)[1] ?? "", "base64");
@@ -2420,7 +2424,7 @@ const persistCameraCapture = async (
         ? `${role} locked-camera registration PNG`
         : capture.projection?.kind === "orthographic"
           ? "Calibrated orthographic CADground PNG"
-          : "PNG rendered from the current CADground drone camera",
+          : "Calibrated CADground camera PNG",
     },
   ];
   if (annotatedImage) {
@@ -2445,10 +2449,7 @@ const persistCameraCapture = async (
         "Same-pose requested region/focus bounds overlay over the unclipped surrounding cloud; the focused clean PNG remains canonical and pickable",
     });
   }
-  for (const asset of [
-    capture.geometry.scenePoints,
-    capture.geometry.visiblePoints,
-  ]) {
+  for (const asset of scenePoints ? [scenePoints, visiblePoints] : []) {
     content.push({
       type: "resource_link",
       uri: asset.uri,
@@ -2498,7 +2499,7 @@ mcp.registerTool(
         .optional()
         .default(false)
         .describe(
-          "Capture and return a calibrated, pickable PNG from this exact user viewpoint",
+          "Capture a calibrated PNG from this exact user viewpoint. Scan pictures also support point picking.",
         ),
       width: z.number().int().min(1).optional(),
       height: z.number().int().min(1).optional(),
@@ -2591,7 +2592,7 @@ mcp.registerTool(
   {
     title: "Take drone picture",
     description:
-      "Capture the selected drone view. By default, GLB scenes show the original textured mesh together with its analysis vertices; point-only scenes show points. After CAD exists, use view=all to inspect mesh + points + CAD together for gaps, or choose mesh-cad / points-cad for a clearer comparison. The temporary picture view does not change the operator's browser view.",
+      "Capture the selected drone view. By default, GLB scenes show the original textured mesh together with its analysis vertices; point-only scenes show points, and model-only scenes show CAD. After CAD exists, use view=all to inspect mesh + points + CAD together for gaps, or choose mesh-cad / points-cad for a clearer comparison. The temporary picture view does not change the operator's browser view.",
     inputSchema: {
       drone_id: droneIdSchema.optional(),
       view: z
@@ -2608,7 +2609,7 @@ mcp.registerTool(
         .optional()
         .default("mesh-points")
         .describe(
-          "Layers in this picture. Defaults to mesh-points; when no source mesh exists, mesh-points safely becomes points-only.",
+          "Defaults to scan layers in scan projects and CAD geometry in model-only projects.",
         ),
       width: z.number().int().min(1).optional().default(1280)
         .describe("PNG width in pixels; defaults to 1280"),
@@ -2746,7 +2747,7 @@ mcp.registerTool(
         .optional()
         .default("mesh-points")
         .describe(
-          "Layers in the drawing. Defaults to mesh-points; when no source mesh exists, mesh-points safely becomes points-only.",
+          "Defaults to scan layers in scan projects and CAD geometry in model-only projects.",
         ),
       width: z.number().int().min(1).optional().default(1280),
       height: z.number().int().min(1).optional().default(720),

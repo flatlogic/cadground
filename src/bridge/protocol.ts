@@ -24,7 +24,7 @@ import type {
 } from "../validation/relationships";
 import type { PoissonReconstructionControls } from "../poisson/types";
 
-export const BROWSER_PROTOCOL_VERSION = 40;
+export const BROWSER_PROTOCOL_VERSION = 41;
 export const MAX_BROWSER_MESSAGE_BYTES = 64 * 1024 * 1024;
 
 export interface PointCloudSummary {

@@ -326,22 +326,11 @@ export class ReconstructionRunArchive {
       );
     });
 
-    this.archiveFile(
-      picture.geometry.scenePoints.path,
-      join(
-        "geometry",
-        "scenes",
-        basename(picture.geometry.scenePoints.path),
-      ),
-    );
-    this.archiveFile(
-      picture.geometry.visiblePoints.path,
-      join(
-        "geometry",
-        "pictures",
-        basename(picture.geometry.visiblePoints.path),
-      ),
-    );
+    if (picture.geometry.scenePoints) {
+      const { scenePoints, visiblePoints } = picture.geometry;
+      this.archiveFile(scenePoints.path, join("geometry", "scenes", basename(scenePoints.path)));
+      this.archiveFile(visiblePoints.path, join("geometry", "pictures", basename(visiblePoints.path)));
+    }
     for (const mesh of picture.geometry.poissonMeshes ?? []) {
       if (mesh.path) {
         this.archiveFile(

@@ -1217,6 +1217,7 @@ export class SessionHub {
         ({ kind }) => kind !== "point-cloud",
       );
       if (
+        !picture.geometry.visiblePoints ||
         !picture.visibility.pointCloud ||
         picture.visibility.sourceMesh === true ||
         (picture.visibility.cad &&
@@ -2516,6 +2517,7 @@ export class SessionHub {
     const picture = this.validationPicture(pictureId);
     this.assertCurrentValidationPicture(picture);
     if (
+      !picture.geometry.scenePoints ||
       !picture.visibility.pointCloud ||
       picture.visibility.sourceMesh === true ||
       picture.visibility.cad ||

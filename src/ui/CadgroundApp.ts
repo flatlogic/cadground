@@ -291,6 +291,7 @@ const filenameSegment = (value: string): string =>
 export const resolvePictureVisibility = (
   view: CameraPictureView | undefined,
   sourceMeshAvailable: boolean,
+  pointCloudAvailable = true,
 ): SceneVisibilityState | undefined => {
   if (view === undefined || view === "current") {
     return undefined;
@@ -309,6 +310,9 @@ export const resolvePictureVisibility = (
         residualHeatmap: false,
       };
     case "points":
+      if (!pointCloudAvailable) {
+        throw new Error("This scene has no point cloud. Choose CAD or current.");
+      }
       return {
         sourceMesh: false,
         pointCloud: true,
@@ -318,8 +322,8 @@ export const resolvePictureVisibility = (
     case "mesh-points":
       return {
         sourceMesh: sourceMeshAvailable,
-        pointCloud: true,
-        cad: false,
+        pointCloud: pointCloudAvailable,
+        cad: !sourceMeshAvailable && !pointCloudAvailable,
         residualHeatmap: false,
       };
     case "cad":
@@ -339,14 +343,14 @@ export const resolvePictureVisibility = (
     case "points-cad":
       return {
         sourceMesh: false,
-        pointCloud: true,
+        pointCloud: pointCloudAvailable,
         cad: true,
         residualHeatmap: false,
       };
     case "all":
       return {
         sourceMesh: sourceMeshAvailable,
-        pointCloud: true,
+        pointCloud: pointCloudAvailable,
         cad: true,
         residualHeatmap: false,
       };
@@ -5597,6 +5601,7 @@ export class CadgroundApp {
     const pictureVisibility = resolvePictureVisibility(
       options.view,
       this.viewer.hasSourceMesh(),
+      this.sceneSource.kind !== "model",
     );
     const originalVisibility = this.engine.snapshot().visibility;
     const previousSuppression = this.suppressSessionPublish;
@@ -5691,6 +5696,7 @@ export class CadgroundApp {
     const pictureVisibility = resolvePictureVisibility(
       options.view,
       this.viewer.hasSourceMesh(),
+      this.sceneSource.kind !== "model",
     );
     const originalVisibility = this.engine.snapshot().visibility;
     const previousSuppression = this.suppressSessionPublish;
@@ -5720,23 +5726,27 @@ export class CadgroundApp {
     rendered: RenderedCameraCapture,
     notice: string,
   ): Promise<CameraCapture> {
-    const pointGeometry = this.viewer.consumePicturePointGeometry(
-      rendered.pictureId,
-    );
-    const scenePoints = await this.ensureScenePointAsset();
-    const uploadedVisiblePoints = await this.uploadPointGeometry(
-      "pictures",
-      rendered.pictureId,
-      pointGeometry.bytes,
-      pointGeometry.pointCount,
-    );
-    const visiblePoints: PointGeometryAsset = {
-      ...uploadedVisiblePoints,
-      subsetOf: scenePoints.id,
-    };
-    const poissonMeshes = this.visiblePoissonAssets(
-      rendered.visibleObjects,
-    );
+    let geometry: CameraCapture["geometry"] = { sample: [] };
+    if (this.sceneSource.kind !== "model") {
+      const points = this.viewer.consumePicturePointGeometry(rendered.pictureId);
+      const scenePoints = await this.ensureScenePointAsset();
+      const visiblePoints = await this.uploadPointGeometry(
+        "pictures",
+        rendered.pictureId,
+        points.bytes,
+        points.pointCount,
+      );
+      geometry = {
+        pointSize: points.pointSize,
+        sample: points.sample,
+        scenePoints,
+        visiblePoints: { ...visiblePoints, subsetOf: scenePoints.id },
+      };
+    }
+    const poissonMeshes = this.visiblePoissonAssets(rendered.visibleObjects);
+    if (poissonMeshes.length > 0) {
+      geometry.poissonMeshes = poissonMeshes;
+    }
     const capture: CameraCapture = {
       ...rendered,
       coordinates: structuredClone(COORDINATES),
@@ -5747,13 +5757,7 @@ export class CadgroundApp {
           pointCount: this.pointCloud.pointCount,
         },
       },
-      geometry: {
-        pointSize: pointGeometry.pointSize,
-        sample: pointGeometry.sample,
-        scenePoints,
-        visiblePoints,
-        ...(poissonMeshes.length > 0 ? { poissonMeshes } : {}),
-      },
+      geometry,
     };
     this.addPicture(capture);
     this.pictureListener?.(capture);
@@ -5764,6 +5768,9 @@ export class CadgroundApp {
   async captureRegistrationSet(
     options: { droneId?: string } = {},
   ): Promise<RegistrationCaptureSet> {
+    if (this.sceneSource.kind === "model") {
+      throw new Error("Load a point cloud before capturing a registration set.");
+    }
     const originalVisibility = this.engine.snapshot().visibility;
     const previousSuppression = this.suppressSessionPublish;
     const views = [

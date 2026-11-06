@@ -4318,9 +4318,12 @@ export class CadgroundViewer {
     width: number,
     height: number,
     focus?: DroneFocusState,
-  ): PicturePointGeometryPayload {
+  ): void {
+    if (this.pointCloudSourcePointCount === 0 && !this.hasPointCloud()) {
+      return;
+    }
     if (!this.hasPointCloud() || !this.pointCloudMaterial) {
-      throw new Error("Load a point cloud before taking a picture.");
+      throw new Error("The scene's point cloud is not ready for capture.");
     }
     if (this.pointCloudSourcePointCount >= 2 ** 32 - 1) {
       throw new Error(
@@ -4446,7 +4449,6 @@ export class CadgroundViewer {
       sample: encoded.sample,
     };
     this.picturePointGeometry.set(pictureId, payload);
-    return payload;
   }
 
   private createPointIdMaterial(

@@ -1779,7 +1779,7 @@ describe("SessionHub", () => {
       cad: false,
       residualHeatmap: false,
     };
-    picture.geometry.visiblePoints.path = visiblePointsPath;
+    picture.geometry.visiblePoints!.path = visiblePointsPath;
     browser.send(
       JSON.stringify({
         kind: "picture.publish",
@@ -2082,7 +2082,7 @@ describe("SessionHub", () => {
       cad: false,
       residualHeatmap: false,
     };
-    generalPicture.geometry.visiblePoints.path =
+    generalPicture.geometry.visiblePoints!.path =
       generalVisiblePointsPath;
     const picture = validationPicture(
       "discovery-01",
@@ -2096,7 +2096,7 @@ describe("SessionHub", () => {
       cad: false,
       residualHeatmap: false,
     };
-    picture.geometry.visiblePoints.path = visiblePointsPath;
+    picture.geometry.visiblePoints!.path = visiblePointsPath;
     browser.send(
       JSON.stringify({
         kind: "picture.publish",

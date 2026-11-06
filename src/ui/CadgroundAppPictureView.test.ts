@@ -25,6 +25,14 @@ describe("resolvePictureVisibility", () => {
     });
   });
 
+  it("shows imported CAD in default model-only pictures", () => {
+    const cadOnly = { sourceMesh: false, pointCloud: false, cad: true, residualHeatmap: false };
+    for (const view of ["mesh-points", "points-cad", "all"] as const) {
+      expect(resolvePictureVisibility(view, false, false)).toEqual(cadOnly);
+    }
+    expect(() => resolvePictureVisibility("points", false, false)).toThrow("no point cloud");
+  });
+
   it("supports explicit source, CAD, and combined picture views", () => {
     expect(resolvePictureVisibility("mesh-cad", true)).toEqual({
       sourceMesh: true,

@@ -297,13 +297,13 @@ export interface MeshGeometryAsset {
   coordinateSpace: "scene";
 }
 
-export interface PictureGeometrySnapshot {
-  pointSize: number;
+export type PictureGeometrySnapshot = {
   sample: PicturePointSample[];
-  scenePoints: PointGeometryAsset;
-  visiblePoints: PointGeometryAsset;
   poissonMeshes?: MeshGeometryAsset[];
-}
+} & (
+  | { pointSize: number; scenePoints: PointGeometryAsset; visiblePoints: PointGeometryAsset }
+  | { pointSize?: never; scenePoints?: never; visiblePoints?: never }
+);
 
 export interface RenderedCameraCapture {
   pictureId: string;
