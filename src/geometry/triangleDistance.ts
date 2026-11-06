@@ -7,6 +7,20 @@ export interface TriangleVertices {
   c: Vec3;
 }
 
+/** Mesh validation tolerance, in scene meters. The cross product is twice the area. */
+export function triangleHasArea(origin: Vec3, left: Vec3, right: Vec3): boolean {
+  const ax = left[0] - origin[0];
+  const ay = left[1] - origin[1];
+  const az = left[2] - origin[2];
+  const bx = right[0] - origin[0];
+  const by = right[1] - origin[1];
+  const bz = right[2] - origin[2];
+  const crossX = ay * bz - az * by;
+  const crossY = az * bx - ax * bz;
+  const crossZ = ax * by - ay * bx;
+  return crossX * crossX + crossY * crossY + crossZ * crossZ > 1e-18;
+}
+
 interface BoundedTriangle<T> {
   triangle: T;
   minimum: Vec3;

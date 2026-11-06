@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionHub } from "./SessionHub";
 import * as projectSetup from "./projectSetup";
+import { createMinimalGlb } from "../testing/createMinimalGlb";
 import { demoSceneById } from "../demoScenes";
 
 // Exercise paired-file copying independently of which public demos are offered.
@@ -52,6 +53,65 @@ describe("current-project initialization", () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  const upload = async (filename: string, body: BodyInit) => {
+    const response = await fetch(`${hub.origin}/project-files`, {
+      method: "POST", headers: { "X-CADground-Filename": encodeURIComponent(filename) }, body,
+    });
+    expect(response.status, await response.text()).toBe(201);
+  };
+  const openFile = (filename: string, mode = "auto") => fetch(`${hub.origin}/project-scene`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename, mode }),
+  });
+  it("starts with a Revit IFC exchange file and restores its elements and placement after restart", async () => {
+    const file = await readFile(new URL("../../tests/fixtures/wall-mm.ifc", import.meta.url), "utf8");
+    await upload("floor plan.ifc", file);
+    for (const response of await Promise.all([openFile("floor plan.ifc"), openFile("floor plan.ifc")])) {
+      expect(await response.json()).toMatchObject({ ok: true, scene: "model:floor plan.ifc" });
+    }
+    await hub.stop();
+    await start();
+    expect(await status()).toMatchObject({ initialized: true, scene: "model:floor plan.ifc" });
+    const saved = await (await fetch(`${hub.origin}/project-scene?scene=model%3Afloor%20plan.ifc`)).json();
+    expect(saved.document.scene.pointCloud).toMatchObject({ pointCount: 0, centroid: [5, 2, 2.5] });
+    expect(saved.document.scene.objects).toHaveLength(1);
+    expect(saved.document.scene.meshes[0].ifc).toMatchObject({
+      type: "IfcWall", expressId: 15, globalId: "1abcdefghijklmnopqrstu",
+      properties: { Pset_WallCommon: { FireRating: "2h", Reference: "Wall-200" }, Qto_WallBaseQuantities: { Length: 4000 } },
+    });
+    expect(await readFile(join(root, "data/project/files/floor plan.ifc"), "utf8")).toBe(file);
+    expect((await (await fetch(`${hub.origin}/conversions`)).json()).savedScenes[0].value).toBe("model:floor plan.ifc");
+  });
+  it("distinguishes point PLY, mesh PLY and the two GLB modes", async () => {
+    const faceted = ply.replace("end_header", "element face 1\nproperty list uchar int vertex_indices\nend_header") + "3 0 1 2\n";
+    await upload("survey.ply", ply);
+    await upload("panel.PLY", faceted);
+    await upload("panel.glb", createMinimalGlb().slice().buffer);
+    expect(await (await openFile("survey.ply")).json()).toMatchObject({ ok: true, previewAvailable: true });
+    expect((await openFile("survey.ply", "model")).status).toBe(422);
+    expect(await (await openFile("panel.PLY")).json()).toMatchObject({ scene: "model:panel.PLY" });
+    expect(await (await openFile("panel.glb")).json()).toMatchObject({ ok: true, previewAvailable: true });
+    expect(await (await openFile("panel.glb", "model")).json()).toMatchObject({ scene: "model:panel.glb" });
+  });
+  it.each([
+    ["part.obj", "o Part\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 2 0 0\nf 1 2 3\nf 1 2 4\n", 1],
+    ["part.stl", "solid panel\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1000 0 0\nvertex 0 1000 0\nendloop\nendfacet\nendsolid panel", 0],
+  ] as const)("opens %s with its format units and retains usable faces", async (filename, data, omitted) => {
+    await upload(filename, data);
+    expect((await openFile(filename)).status).toBe(201);
+    const { document } = await (await fetch(`${hub.origin}/project-scene?scene=model:${filename}`)).json();
+    expect(document.scene.meshes[0].faces).toHaveLength(1);
+    expect(document.scene.pointCloud.volume.halfExtents[0]).toBeCloseTo(0.5);
+    if (omitted) {
+      expect(document.scene.objects[0].importedModel.importWarnings).toEqual([expect.stringContaining("Omitted 1")]);
+    }
+  });
+  it("keeps malformed models out of project setup and preserves the original file", async () => {
+    await upload("bad.stl", "missing triangle coordinates");
+    expect((await openFile("bad.stl")).status).toBe(422);
+    expect(await status()).toMatchObject({ initialized: false });
+    expect(await readFile(join(root, "data/project/files/bad.stl"), "utf8")).toBe("missing triangle coordinates");
+  });
+
   it("keeps a new project uninitialized before any browser publishes", async () => {
     expect(await status()).toEqual({ ok: true, initialized: false });
     expect(await (await fetch(`${hub.origin}/health`)).json()).toMatchObject({ projectSetup: { initialized: false }, sceneCount: 0 });
@@ -64,7 +124,7 @@ describe("current-project initialization", () => {
     expect(await readdir(join(root, "data/project/files"))).toEqual(["demo-gabled-building"]);
     expect(await (await fetch(`${hub.origin}/health`)).json()).toMatchObject({ source: { id: "project-demo-gabled-building" }, projectSetup: { initialized: true } });
   });
-  it.each(["gabled-building", "scaniverse-room"])("prepares %s from the repository library and preserves its license notice", async (demoId) => {
+  it.each(["gabled-building", "terrace", "scaniverse-room"].filter(id => demoSceneById(id)))("prepares %s from the repository library and preserves its license notice", async (demoId) => {
     await hub.stop();
     await start(join(root, "data"), true);
     const response = await setup(demoId);
@@ -151,7 +211,7 @@ describe("current-project initialization", () => {
     expect(await (await fetch(`${hub.origin}${catalog.conversions[0].projectDemo.meshUrl}`)).text()).toBe("synthetic mesh bytes");
     expect(await (await fetch(`${hub.origin}${catalog.conversions[0].previewUrl}`)).text()).toBe(ply);
   });
-  it.each(["drone-roof-inspection"])("prepares %s from its real mesh and preserves it independently of the demo library", async (demoId) => {
+  it.each(["lok-10-1", "skydio-telecom-tower", "drone-roof-inspection", "beach-house", "courtyard-paris"].filter(id => demoSceneById(id)))("prepares %s from its real mesh and preserves it independently of the demo library", async (demoId) => {
     await hub.stop();
     await start(join(root, "data"), true);
     const response = await setup(demoId);
@@ -287,7 +347,7 @@ describe("current-project initialization", () => {
     expect(await status()).toMatchObject({ initialized: true, scene: `upload:${next.id}` });
     expect((await setup("gabled-building")).status).toBe(409);
   });
-  it("explains how to install the optional tower and leaves the project available for retry", async () => {
+  it.runIf(demoSceneById("transmission-tower-22")?.downloadArchive)("explains how to install the optional tower and leaves the project available for retry", async () => {
     const result = await setup("transmission-tower-22");
     expect(result.status).toBe(404);
     expect(await result.text()).toContain("cadground-transmission-tower-22-v1.zip");
@@ -295,20 +355,22 @@ describe("current-project initialization", () => {
     expect((await setup("gabled-building")).status).toBe(201);
   });
 
-  it("opens a prepared survey on Free without running a conversion and preserves it after source deletion", async () => {
+  it.each(["transmission-tower-22", "hotel-alba-tampa"].filter(id => demoSceneById(id)))("opens prepared %s on Free and preserves it after source deletion", async (id) => {
     await hub.stop();
-    const demo = demoSceneById("transmission-tower-22")!;
-    const inputName = "transmission-tower-22.copc.laz";
+    const demo = demoSceneById(id)!;
+    const inputName = `${id}.copc.laz`;
+    const pointCount = demo.progressivePointCloud!.sourcePointCount;
     const model = "prepared COPC test payload";
     const manifest = {
       schemaVersion: 1, status: "ready", warnings: [], losses: [],
       source: { name: inputName, format: "LAZ", byteLength: model.length,
         files: [{ path: `source/${inputName}`, role: "primary" }] },
       preview: { path: `source/${inputName}`, name: inputName, format: "COPC",
-        sampled: false, pointCount: 52294655, byteLength: model.length },
+        sampled: false, pointCount, byteLength: model.length },
     };
     for (const [url, content] of [
-      [demo.url!, "test mesh"], [demo.previewSourceUrl!, model], [demo.conversionManifestUrl!, JSON.stringify(manifest)],
+      ...(demo.previewSourceUrl ? [[demo.url!, "test mesh"]] : []),
+      [demo.previewSourceUrl ?? demo.url!, model], [demo.conversionManifestUrl!, JSON.stringify(manifest)],
       [demo.licenseNoticeUrl!, "Optelos · used with permission"],
     ]) {
       const path = join(assets, url!);
@@ -320,14 +382,14 @@ describe("current-project initialization", () => {
       await start();
       const response = await setup(demo.id);
       expect(response.status, await response.text()).toBe(201);
-      const directory = join(root, "data/project/files/demo-transmission-tower-22");
+      const directory = join(root, `data/project/files/demo-${id}`);
       expect(await readFile(join(directory, inputName), "utf8")).toBe(model);
       expect(await readFile(join(directory, "NOTICE.txt"), "utf8")).toContain("Optelos");
       await rm(join(directory, inputName));
       await hub.stop();
       await start();
       const catalog = await (await fetch(`${hub.origin}/conversions`)).json();
-      expect(catalog.conversions[0].preview).toMatchObject({ format: "COPC", pointCount: 52294655, sampled: false });
+      expect(catalog.conversions[0].preview).toMatchObject({ format: "COPC", pointCount, sampled: false });
       expect(await status()).toMatchObject({ initialized: true, demoId: demo.id });
     } finally {
       vi.unstubAllEnvs();

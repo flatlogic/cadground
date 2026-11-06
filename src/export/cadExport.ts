@@ -2,6 +2,7 @@ import type { AnyShape, Shape3D, Wire } from "replicad";
 import type { BrowserSceneDocument } from "../bridge/protocol";
 import type { ShapeState } from "../core/types";
 import { loadReplicad, type ReplicadLibrary } from "../cad/replicad";
+import { placedStepShape, type ReadStepSource } from "./importedStep";
 import { exactCurvedFace } from "./exactCurvedFace";
 import {
   cadTriangleGroups,
@@ -183,6 +184,7 @@ const exactPlaneFace = (
 
 const exportStep = async (
   document: BrowserSceneDocument,
+  readSource?: ReadStepSource,
 ): Promise<CadExportResult> => {
   const replicad = await loadReplicad();
   const shapes: Array<{
@@ -206,10 +208,19 @@ const exportStep = async (
         color: state.color,
       });
     }
+    const meshes = new Map(document.scene.meshes.map(mesh => [mesh.id, mesh]));
+    const exactMeshIds = new Set<string>();
+    for (const object of document.scene.objects ?? []) {
+      if (object.importedModel?.format !== "step") continue;
+      const components = object.componentIds.map(id => meshes.get(id));
+      const shape = await placedStepShape(replicad, object.importedModel, components, readSource);
+      shapes.push({ shape, name: object.name, color: object.color });
+      for (const id of object.componentIds) exactMeshIds.add(id);
+    }
     const triangleGroups = cadTriangleGroups({
       shapes: [],
       surfaces: [],
-      meshes: document.scene.meshes,
+      meshes: document.scene.meshes.filter(mesh => !exactMeshIds.has(mesh.id)),
     });
     for (const group of triangleGroups) {
       const shape = triangleCompound(replicad, group);
@@ -222,10 +233,13 @@ const exportStep = async (
         "The scene has no reconstructed CAD geometry to export. Reference meshes are not included.",
       );
     }
-    const blob = replicad.exportSTEP(shapes, {
-      modelUnit: "M",
-      unit: "MM",
-    });
+    let blob: Blob;
+    try {
+      blob = replicad.exportSTEP(shapes, { modelUnit: "M", unit: "MM" });
+    } finally {
+      // OpenCascade shares this setting between writers and readers in the same process.
+      replicad.getOC().Interface_Static.SetCVal("xstep.cascade.unit", "MM");
+    }
     return {
       bytes: new Uint8Array(await blob.arrayBuffer()),
       extension: "step",
@@ -310,9 +324,10 @@ const exportStl = (document: BrowserSceneDocument): CadExportResult => {
 export const exportCadScene = async (
   document: BrowserSceneDocument,
   format: CadExportFormat,
+  readSource?: ReadStepSource,
 ): Promise<CadExportResult> => {
   if (format === "step") {
-    return exportStep(document);
+    return exportStep(document, readSource);
   }
   if (format === "stl") {
     return exportStl(document);

@@ -6,7 +6,7 @@ vi.mock("./uploadPolicy", async (importOriginal) => ({
 }));
 import { loadUploadPolicy } from "./uploadPolicy";
 import { ProjectLauncher } from "./ProjectLauncher";
-import { DEMO_SCENES } from "../demoScenes";
+import { ADDITIONAL_DEMO_SCENES, DEMO_SCENES } from "../demoScenes";
 
 class ElementStub {
   hidden = false;
@@ -63,9 +63,9 @@ const makeLauncher = (bound = true) => {
     "#project-launcher-open-demo", "#project-launcher-demo-confirm", "#project-launcher-selected-title",
     "#project-launcher-selection", "#project-launcher-file-list", "#project-launcher-status",
     "#project-launcher-demo-status", "#project-launcher-create", "#project-launcher-recovery",
-    "#project-launcher-name", "#project-launcher-formats",
+    "#project-launcher-name", "#project-launcher-formats", "#project-launcher-mode", "#project-launcher-model-mode",
   ]) { elements.set(selector, new ElementStub()); }
-  const cards = DEMO_SCENES.map(({ id }) => {
+  const cards = [...DEMO_SCENES, ...ADDITIONAL_DEMO_SCENES].map(({ id }) => {
     const card = new ElementStub();
     card.dataset.demoScene = id;
     elements.set(`[data-demo-scene="${id}"]`, card);
@@ -135,7 +135,7 @@ describe("ProjectLauncher project setup", () => {
     await flush();
     await launcher.openDemo();
     expect(fetchMock).toHaveBeenCalledOnce();
-    finish(response({ ok: true, scene: "upload:project-demo-drone-roof-inspection" }));
+    finish(response({ ok: true, scene: `upload:project-demo-${DEMO_SCENES[0]!.id}` }));
     await first;
   });
 
@@ -153,7 +153,7 @@ describe("ProjectLauncher project setup", () => {
     const { launcher, fetchMock } = makeLauncher(false);
     fetchMock.mockResolvedValueOnce(response({ ok: true, workspace: { id: "local-project" } }))
       .mockResolvedValueOnce(response({ ok: false, error: "Copy failed." }, 500))
-      .mockResolvedValueOnce(response({ ok: true, scene: "upload:project-demo-drone-roof-inspection" }));
+      .mockResolvedValueOnce(response({ ok: true, scene: `upload:project-demo-${DEMO_SCENES[0]!.id}` }));
     await launcher.openDemo();
     await launcher.openDemo();
     expect(fetchMock.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/workspaces"))).toHaveLength(1);
@@ -162,13 +162,25 @@ describe("ProjectLauncher project setup", () => {
 
   it("keeps upload and gallery visible and menus focus their existing sections", () => {
     const { launcher, root, elements } = makeLauncher();
-    expect(root.innerHTML.match(/data-demo-scene=/g)).toHaveLength(DEMO_SCENES.length);
+    expect(root.innerHTML.match(/data-demo-scene=/g)).toHaveLength(DEMO_SCENES.length + ADDITIONAL_DEMO_SCENES.length);
     expect(root.innerHTML).not.toContain('id="project-launcher-name"');
     expect(root.innerHTML).not.toContain('id="project-launcher-demos" class="project-launcher-demos" hidden');
     launcher.showUploadForm();
     launcher.showDemoSelector();
     expect(elements.get("#project-launcher-choose-files")!.focus).toHaveBeenCalledOnce();
-    expect(elements.get('[data-demo-scene="drone-roof-inspection"]')!.focus).toHaveBeenCalledOnce();
+    expect(elements.get(`[data-demo-scene="${DEMO_SCENES[0]!.id}"]`)!.focus).toHaveBeenCalledOnce();
+  });
+
+  it("opens a STEP upload as the primary model without requiring a scan", async () => {
+    const { elements, fetchMock, assign } = makeLauncher();
+    fetchMock.mockResolvedValueOnce(response({ ok: true, scene: "model:part.STP" }));
+    await flush();
+    selectFiles(elements, [new File(["STEP"], "part.STP")]);
+    expect(elements.get("#project-launcher-create")!.disabled).toBe(false);
+    elements.get("#project-launcher-form")!.emit("submit");
+    await flush();
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ filename: "part.STP", mode: "auto" });
+    expect(new URL(assign.mock.calls[0]![0]).searchParams.get("scene")).toBe("model:part.STP");
   });
 
   it("requires a primary 3D scene before uploading supporting documents", async () => {
@@ -235,12 +247,12 @@ describe("ProjectLauncher project setup", () => {
     expect(fetchMock.mock.calls.every(([url]) => new URL(url).pathname.endsWith("/project-scene"))).toBe(true);
     expect(new URL(assign.mock.calls[0]![0]).searchParams.get("scene")).toBe("upload:scan-1");
   });
-  it("opens the optional tower through the same project setup route", async () => {
+  it.each(["transmission-tower-22", ...ADDITIONAL_DEMO_SCENES.map(scene => scene.id)])("opens %s through the same project setup route", async (id) => {
     const { launcher, fetchMock, elements } = makeLauncher();
-    fetchMock.mockResolvedValue(response({ ok: true, initialized: true, scene: "upload:project-demo-transmission-tower-22" }));
-    elements.get('[data-demo-scene="transmission-tower-22"]')!.emit("click");
+    fetchMock.mockResolvedValue(response({ ok: true, initialized: true, scene: `upload:project-demo-${id}` }));
+    elements.get(`[data-demo-scene="${id}"]`)!.emit("click");
     await launcher.openDemo();
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ demoId: "transmission-tower-22" });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ demoId: id });
   });
 
 });

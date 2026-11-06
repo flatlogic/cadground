@@ -26,6 +26,7 @@ beforeEach(() => {
   app = Object.assign(Object.create(CadgroundApp.prototype), {
     root, hubUrl: () => "https://cadground.example/hub/upload-policy", pointCloudUploadRunning: false, sceneSourceLoading: false,
     uploadProgress: new ModelUploadProgress(root.querySelector("#main-viewport")!),
+    sceneSource: { kind: "shared-file", id: "survey", name: "Survey" },
     pointCloud: { pointCount: 100 }, userUploads: new Map([["hotel", upload]]),
     renderSceneSourceSelect: vi.fn(), showNotice: vi.fn(),
     requestPointCloudConversion: vi.fn((_file, callback) => {

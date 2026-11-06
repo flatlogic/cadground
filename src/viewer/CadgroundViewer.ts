@@ -657,7 +657,7 @@ export class CadgroundViewer {
     this.animate(performance.now());
   }
 
-  private clearPointCloud(): void {
+  clearPointCloud(): void {
     this.setDraftBoundingBox();
     this.clearRegionBrushPreview();
     this.clearRegionMembershipHighlight();

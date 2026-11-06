@@ -1,6 +1,7 @@
 import { documentationLink } from "./documentationLink";
 import brandMark from "../design-system/assets/cadground-mark.svg";
-import { uploadRejection } from "../uploadPolicy";
+import { meshGeometryBounds, unionGeometryBounds } from "../geometry/bounds";
+import { isProjectModelPath, uploadRejection } from "../uploadPolicy";
 import { applyUploadAccept, loadUploadPolicy } from "./uploadPolicy";
 import "./editor-simplification.scss";
 import { ModelUploadProgress } from "./ModelUploadProgress";
@@ -70,7 +71,8 @@ import {
   MODEL_UNIT_SCALE_TO_METERS,
   modelDimensions,
   parseModelFile,
-  placedModelParts,
+  prepareImportedModel,
+  type ModelImportOptions,
   type ParsedModel,
 } from "../import/modelImport";
 import type {
@@ -888,6 +890,10 @@ export class CadgroundApp {
 
               <div id="object-inspector" class="object-inspector" hidden>
                 <p id="object-inspector-summary"></p>
+                <details id="ifc-element-properties" hidden>
+                  <summary>IFC properties</summary>
+                  <pre id="ifc-property-values"></pre>
+                </details>
                 <div class="object-appearance-fields">
                   <label>Name
                     <input id="object-name" type="text" maxlength="120" />
@@ -907,6 +913,14 @@ export class CadgroundApp {
                     <label>ΔX<input id="group-move-x" type="number" step="0.1" value="0" /></label>
                     <label>ΔY<input id="group-move-y" type="number" step="0.1" value="0" /></label>
                     <label>ΔZ<input id="group-move-z" type="number" step="0.1" value="0" /></label>
+                  </div>
+                  <div id="imported-rotation" hidden>
+                    <div class="control-label">Model rotation about its anchor (degrees)</div>
+                    <div class="three-fields">
+                      <label>X<input id="group-rotate-x" type="number" step="any" value="0" /></label>
+                      <label>Y<input id="group-rotate-y" type="number" step="any" value="0" /></label>
+                      <label>Z<input id="group-rotate-z" type="number" step="any" value="0" /></label>
+                    </div>
                   </div>
                   <div class="action-row">
                     <button id="move-group" class="primary-button" type="button">Move object</button>
@@ -1595,6 +1609,12 @@ export class CadgroundApp {
               <label>X<input id="model-import-x" type="number" step="any" value="0" required /></label>
               <label>Y<input id="model-import-y" type="number" step="any" value="0" required /></label>
               <label>Z<input id="model-import-z" type="number" step="any" value="0" required /></label>
+            </div>
+            <div class="model-import-placement-heading"><strong>Rotation (degrees)</strong></div>
+            <div class="three-fields">
+              <label>X<input id="model-import-rx" type="number" step="any" value="0" required /></label>
+              <label>Y<input id="model-import-ry" type="number" step="any" value="0" required /></label>
+              <label>Z<input id="model-import-rz" type="number" step="any" value="0" required /></label>
             </div>
             <p id="model-import-dimensions" class="model-import-dimensions"></p>
             <p id="model-import-error" class="model-import-error" role="alert" hidden></p>
@@ -3491,6 +3511,8 @@ export class CadgroundApp {
       color: object.color,
       visible: object.visible,
       ownerId: owner?.id,
+      modelRevision: snapshot.modelRevision,
+      source: this.sceneKey(this.sceneSource),
       childObjectIds: isSceneObject
         ? object.childObjectIds
         : undefined,
@@ -3498,6 +3520,41 @@ export class CadgroundApp {
     });
     if (serialized !== this.lastObjectInspectorState) {
       this.lastObjectInspectorState = serialized;
+      let summary = object.id;
+      const ifc = "ifc" in object ? object.ifc : undefined;
+      this.element("#ifc-element-properties").hidden = !ifc;
+      if (isSceneObject && object.importedModel) {
+        const source = object.importedModel;
+        const rotation = source.rotation ?? [0, 0, 0];
+        for (const [i, axis] of ["x", "y", "z"].entries()) {
+          this.inputValue(`#group-rotate-${axis}`, rotation[i]!);
+        }
+        const ids = new Set(object.componentIds);
+        const bounds = unionGeometryBounds(snapshot.meshes.filter(mesh => ids.has(mesh.id)).map(meshGeometryBounds));
+        summary = source.originalName;
+        if (bounds) {
+          const size = bounds.max.map((max, i) => (max - bounds.min[i]!).toFixed(3));
+          summary += ` · Display mesh bounds ${size.join(" × ")} m`;
+        }
+        if (source.stepSurfaceAreaM2 !== undefined) {
+          summary += ` · STEP surface area at scene scale ${source.stepSurfaceAreaM2.toPrecision(6)} m²`;
+        }
+        if (source.importWarnings) {
+          summary += ` · ${source.importWarnings.join(" ")}`;
+        }
+      } else if (ifc) {
+        summary = `${ifc.type} · ${ifc.globalId} · #${ifc.expressId}`;
+        this.setText("#ifc-property-values", JSON.stringify(ifc.properties, null, 2));
+      } else if (isMergedObject) {
+        summary += ` · ${object.childObjectIds?.length ?? 0} child objects.`;
+      } else if (owner) {
+        summary += ` · owned by ${owner.name} (${owner.id}).`;
+      } else if (isSceneObject) {
+        summary += ` · scene object · ${object.componentIds.length} components.`;
+      } else {
+        summary += " · CAD component.";
+      }
+      this.setText("#object-inspector-summary", summary);
       this.element<HTMLInputElement>("#object-name").value =
         object.name;
       this.element<HTMLInputElement>("#object-color").value =
@@ -3506,17 +3563,8 @@ export class CadgroundApp {
         object.visible;
     }
 
-    this.setText(
-      "#object-inspector-summary",
-      isMergedObject
-        ? `${object.id} · ${object.childObjectIds?.length ?? 0} child objects.`
-        : owner
-          ? `${object.id} · owned by ${owner.name} (${owner.id}).`
-          : isSceneObject
-            ? `${object.id} · scene object · ${object.componentIds.length} components.`
-            : `${object.id} · CAD component.`,
-    );
     this.element("#group-inspector-actions").hidden = !canMoveObject;
+    this.element("#imported-rotation").hidden = !(isSceneObject && object.importedModel);
     this.setText(
       "#object-move-label",
       isMergedObject ? "Move assembly by (meters)" : "Move object by (meters)",
@@ -3593,12 +3641,14 @@ export class CadgroundApp {
         this.numberValue("#group-move-y"),
         this.numberValue("#group-move-z"),
       ];
-      this.engine.moveObject(selected.id, translation);
+      const rotation = selected.importedModel
+        ? ["x", "y", "z"].map(axis => this.numberValue(`#group-rotate-${axis}`)) as Vec3 : undefined;
+      this.engine.moveObject(selected.id, translation, rotation);
       this.inputValue("#group-move-x", 0);
       this.inputValue("#group-move-y", 0);
       this.inputValue("#group-move-z", 0);
       this.showNotice(
-        `${selected.id} moved by [${translation.join(", ")}] m.`,
+        `${selected.name} placement updated.`,
       );
     } catch (error) {
       this.showNotice(
@@ -4237,6 +4287,16 @@ export class CadgroundApp {
   }
 
   private async loadExample(value: string): Promise<void> {
+    if (value.startsWith("model:")) {
+      const url = new URL(this.hubUrl("/project-scene"));
+      url.searchParams.set("scene", value);
+      const response = await fetch(url);
+      const body = await response.json() as { document?: BrowserSceneDocument; error?: string };
+      if (!response.ok || !body.document) throw new Error(body.error ?? "Could not open the model scene.");
+      this.showModelDocument(body.document);
+      this.notifySessionChange();
+      return;
+    }
     if (value.startsWith("upload:")) {
       await this.loadUserUpload(value.slice("upload:".length));
       return;
@@ -4940,7 +5000,11 @@ export class CadgroundApp {
         totalBytes: file.size,
         percent: 100,
       });
-      await this.loadUserUploadEntry(upload);
+      const modelScene = this.sceneSource.kind === "model" ? this.engine.snapshot() : undefined;
+      if (modelScene) {
+        modelScene.visibility = { ...modelScene.visibility, pointCloud: true, sourceMesh: upload.preview.format === "GLB" };
+      }
+      await this.loadUserUploadEntry(upload, true, modelScene);
       this.uploadProgress.complete();
       const sourcePointCount =
         upload.preview.sourcePointCount ?? upload.preview.pointCount;
@@ -5041,6 +5105,34 @@ export class CadgroundApp {
     }
     if (publish) {
       this.notifySessionChange();
+    }
+  }
+
+  private showModelDocument(document: BrowserSceneDocument): void {
+    this.stopCopcStream();
+    this.hidePointPick();
+    if (this.boundingBoxDraft) this.cancelBoundingBoxDraft(false);
+    if (this.regionBrushDraft) this.cancelRegionBrushDraft(false);
+    this.rememberActiveScene();
+    const previousSuppression = this.suppressSessionPublish;
+    this.suppressSessionPublish = true;
+    try {
+      this.viewer.clearPointCloud();
+      this.viewer.setSourceMesh();
+      this.pointCloud = structuredClone(document.scene.pointCloud);
+      this.sceneSource = structuredClone(document.source);
+      this.engine.restore(document.scene);
+      this.setText("#cloud-name", this.pointCloud.name);
+      this.setText("#point-count", "3D model · no scan loaded");
+      this.element("#point-count").removeAttribute("title");
+      this.setRegionInputVolumeDefaults(this.pointCloud.volume);
+      this.renderSceneSourceSelect();
+      this.updateSceneUrl(this.sceneSource);
+      this.rememberActiveScene();
+      requestAnimationFrame(() => this.viewer.fitScene());
+      this.showNotice(`${this.pointCloud.name} loaded.`);
+    } finally {
+      this.suppressSessionPublish = previousSuppression;
     }
   }
 
@@ -5177,6 +5269,8 @@ export class CadgroundApp {
             false,
             document.scene,
           );
+        } else if (document.source.kind === "model") {
+          this.showModelDocument(document);
         } else if (document.source.kind === "shared-file") {
           let upload = this.userUploads.get(document.source.id);
           if (!upload) {
@@ -5295,6 +5389,9 @@ export class CadgroundApp {
   }
 
   private async ensureScenePointAsset(): Promise<PointGeometryAsset> {
+    if (this.sceneSource.kind === "model") {
+      throw new Error("This project contains a 3D model. Load a scan to use point-cloud evidence.");
+    }
     const key = this.sceneKey(this.sceneSource);
     const existing = this.scenePointAssets.get(key);
     if (existing) {
@@ -6776,15 +6873,7 @@ export class CadgroundApp {
     }
   }
 
-  async importProjectModel(request: {
-    projectFilePath: string;
-    name?: string;
-    unit?: ImportedModelUnit;
-    scaleMultiplier?: number;
-    sourceUpAxis?: "Y" | "Z";
-    anchor?: ImportedModelAnchor;
-    position?: Vec3;
-  }): Promise<{
+  async importProjectModel(request: ModelImportOptions & { projectFilePath: string }): Promise<{
     object: SceneObjectState;
     warnings: string[];
     components: Array<{
@@ -6797,7 +6886,7 @@ export class CadgroundApp {
     bounds: { min: Vec3; max: Vec3; size: Vec3 };
   }> {
     const projectFilePath = request.projectFilePath.trim();
-    if (!projectFilePath.startsWith("files/") || projectFilePath.includes("..")) {
+    if (!isProjectModelPath(projectFilePath)) {
       throw new Error("Model project_file_path must be a safe path under files/.");
     }
     const originalName = projectFilePath.split("/").pop();
@@ -6823,36 +6912,8 @@ export class CadgroundApp {
     const model = await parseModelFile(
       new File([await response.blob()], originalName),
     );
-    const unit = request.unit ?? model.defaultUnit;
-    const multiplier = request.scaleMultiplier ?? 1;
-    if (!Number.isFinite(multiplier) || multiplier <= 0) {
-      throw new Error("Model scale_multiplier must be a positive number.");
-    }
-    const scaleToMeters = MODEL_UNIT_SCALE_TO_METERS[unit] * multiplier;
-    const sourceUpAxis = request.sourceUpAxis ?? model.defaultUpAxis;
-    const anchor = request.anchor ?? "bottom-center";
-    const position = request.position ?? [0, 0, 0];
-    const placed = placedModelParts(model, {
-      scaleToMeters,
-      sourceUpAxis,
-      anchor,
-      position,
-    });
-    const imported = this.engine.addImportedModel({
-      name: request.name?.trim() || model.name,
-      parts: placed.parts,
-      source: {
-        format: model.format,
-        originalName,
-        projectFilePath,
-        unit,
-        scaleMultiplier: multiplier,
-        scaleToMeters,
-        sourceUpAxis,
-        anchor,
-        position,
-      },
-    });
+    const placed = prepareImportedModel(model, originalName, projectFilePath, request);
+    const imported = this.engine.addImportedModel(placed);
     this.engine.setVisibility({ cad: true });
     this.showNotice(
       `${imported.object.name} imported by the agent with ${imported.components.length.toLocaleString()} ${imported.components.length === 1 ? "part" : "parts"}.`,
@@ -6861,13 +6922,14 @@ export class CadgroundApp {
     );
     return {
       object: imported.object,
-      warnings: model.warnings,
+      warnings: placed.source.importWarnings ?? [],
       components: imported.components.map((component) => ({
         id: component.id,
         name: component.name,
         color: component.color,
         vertexCount: component.vertices.length,
         faceCount: component.faces.length,
+        ...(component.ifc && { ifc: component.ifc }),
       })),
       bounds: placed.bounds,
     };
@@ -6891,6 +6953,9 @@ export class CadgroundApp {
       this.inputValue("#model-import-x", 0);
       this.inputValue("#model-import-y", 0);
       this.inputValue("#model-import-z", 0);
+      for (const axis of ["x", "y", "z"]) {
+        this.inputValue(`#model-import-r${axis}`, 0);
+      }
       const vertexCount = model.parts.reduce(
         (sum, part) => sum + part.vertices.length,
         0,
@@ -6905,7 +6970,7 @@ export class CadgroundApp {
         `${file.name} · ${model.format.toUpperCase()} · ${model.parts.length.toLocaleString()} ${model.parts.length === 1 ? "part" : "parts"} · ${vertexCount.toLocaleString()} vertices · ${faceCount.toLocaleString()} faces` +
           (texturedParts > 0
             ? ` · ${texturedParts.toLocaleString()} textured ${texturedParts === 1 ? "part" : "parts"}; the original file is preserved and base material colors are imported now.`
-            : "") + model.warnings.map((warning) => ` ${warning}`).join(""),
+            : "") + (model.format === "step" ? " · Display measurements use the mesh. STEP export uses the original CAD surfaces." : "") + model.warnings.map((warning) => ` ${warning}`).join(""),
       );
       this.setModelImportError();
       this.renderModelImportDimensions();
@@ -6969,7 +7034,7 @@ export class CadgroundApp {
       );
       this.setText(
         "#model-import-dimensions",
-        `Resulting size: ${display.join(" × ")} · scale to scene: ${scale.scaleToMeters.toLocaleString()} m per source unit.`,
+        `Size before rotation: ${display.join(" × ")} · scale to scene: ${scale.scaleToMeters.toLocaleString()} m per source unit.`,
       );
       this.setModelImportError();
     } catch (error) {
@@ -7024,12 +7089,8 @@ export class CadgroundApp {
       const anchor = this.element<HTMLSelectElement>("#model-import-anchor")
         .value as ImportedModelAnchor;
       const position = this.modelImportPosition();
-      const placed = placedModelParts(pending.model, {
-        scaleToMeters: scale.scaleToMeters,
-        sourceUpAxis,
-        anchor,
-        position,
-      });
+      const rotation = ["x", "y", "z"].map(axis =>
+        this.element<HTMLInputElement>(`#model-import-r${axis}`).valueAsNumber) as Vec3;
       this.setModelImportError();
       confirm.textContent = "Uploading 0%";
       const projectFilePath = await this.uploadImportedModelFile(
@@ -7039,21 +7100,10 @@ export class CadgroundApp {
         },
       );
       confirm.textContent = "Creating CAD object…";
-      const imported = this.engine.addImportedModel({
-        name,
-        parts: placed.parts,
-        source: {
-          format: pending.model.format,
-          originalName: pending.file.name,
-          projectFilePath,
-          unit: scale.unit,
-          scaleMultiplier: scale.multiplier,
-          scaleToMeters: scale.scaleToMeters,
-          sourceUpAxis,
-          anchor,
-          position,
-        },
+      const placed = prepareImportedModel(pending.model, pending.file.name, projectFilePath, {
+        name, unit: scale.unit, scaleMultiplier: scale.multiplier, sourceUpAxis, anchor, position, rotation,
       });
+      const imported = this.engine.addImportedModel(placed);
       this.engine.setVisibility({ cad: true });
       this.element<HTMLDialogElement>("#model-import-dialog").close();
       this.pendingModelImport = undefined;

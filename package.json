@@ -23,7 +23,7 @@
     "generate:fixtures": "node --import tsx scripts/generate-gabled-building.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run --exclude \".local/**\""
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.4.0",

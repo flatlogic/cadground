@@ -4,7 +4,7 @@ import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PointCloudTransform } from "../clouds/loadPointCloud";
 import { createDemoPointCloud } from "../clouds/demoCloud";
-import { DEMO_SCENES, type DemoSceneDefinition } from "../demoScenes";
+import { ADDITIONAL_DEMO_SCENES, DEMO_SCENES, type DemoSceneDefinition } from "../demoScenes";
 import { convertPointCloud } from "../conversion/convertPointCloud";
 import type { PointCloudConversionCatalogEntry, PointCloudConversionManifest, PointCloudConversionResult } from "../conversion/types";
 import type { BrowserSceneSource } from "../bridge/protocol";
@@ -131,7 +131,7 @@ export const prepareProjectDemo = async (
   demo: DemoSceneDefinition,
   deployedLibraryRoot = "/opt/cadground/scenes",
 ): Promise<PreparedProjectDemo> => {
-  if (!DEMO_SCENES.includes(demo)) {
+  if (!DEMO_SCENES.includes(demo) && !ADDITIONAL_DEMO_SCENES.includes(demo)) {
     throw new WorkspaceFileError(400, "Choose one of the available demo scenes.");
   }
   await resolveWorkspacePath(root, "project/files");
@@ -214,8 +214,8 @@ export const prepareProjectDemo = async (
     await rename(staging, directory);
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
-    if (demo.id === "transmission-tower-22" && missing(error)) {
-      throw new WorkspaceFileError(404, "Transmission tower 22 needs the optional sample download. Extract cadground-transmission-tower-22-v1.zip into the repository as described in README.md, then choose the tower again.");
+    if (demo.downloadArchive && missing(error)) {
+      throw new WorkspaceFileError(404, `${demo.title} needs the optional sample download. Extract ${demo.downloadArchive} into the repository as described in README.md, then choose the scene again.`);
     }
     throw error;
   }

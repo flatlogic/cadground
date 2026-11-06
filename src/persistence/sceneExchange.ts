@@ -26,7 +26,7 @@ const isSceneDocument = (
   const scene = value.scene;
   const validSource =
     (source.kind === "builtin" && typeof source.id === "string") ||
-    (source.kind === "shared-file" &&
+    ((source.kind === "shared-file" || source.kind === "model") &&
       typeof source.id === "string" &&
       typeof source.name === "string");
   return (

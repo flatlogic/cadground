@@ -91,10 +91,13 @@ describe("MCP project files", () => {
     await files.chunk("connection-a", id, FILE_CHUNK_BYTES, data.subarray(FILE_CHUNK_BYTES).toString("base64"), check);
     const done = await files.finish("connection-a", id, check);
     expect(await files.finish("connection-a", id, check)).toEqual(done);
-    expect(await readFile(join(root, done.path))).toEqual(data);
-    expect((await lstat(join(root, done.path))).nlink).toBe(1);
+    const archivePath = join(root, done.path);
+    const published = await readFile(archivePath);
+    expect(published.equals(data)).toBe(true);
+    expect((await lstat(archivePath)).nlink).toBe(1);
     await files.cancel("connection-a", id);
-    expect(await readFile(join(root, done.path))).toEqual(data);
+    const afterCancel = await readFile(archivePath);
+    expect(afterCancel.equals(data)).toBe(true);
   });
 
   it("rejects corrupt, foreign, out-of-order and over-limit uploads without publishing", async () => {

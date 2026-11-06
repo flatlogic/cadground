@@ -684,6 +684,7 @@ const meshSummaryForAgent = (mesh: MeshState | SharedMeshSummary): unknown => ({
   color: mesh.color,
   visible: mesh.visible,
   reference: mesh.reference === true,
+  ifc: mesh.ifc,
   reconstruction: mesh.reconstruction,
   vertexCount: "vertexCount" in mesh ? mesh.vertexCount : mesh.vertices.length,
   faceCount: "faceCount" in mesh ? mesh.faceCount : mesh.faces.length,
@@ -730,6 +731,7 @@ const sceneForAgent = (scene: SceneReadState): unknown => {
       name: mesh.name,
       kind: "mesh",
       visible: mesh.visible,
+      ...(mesh.ifc && { ifc: { type: mesh.ifc.type, globalId: mesh.ifc.globalId, expressId: mesh.ifc.expressId } }),
       reference: mesh.reference === true,
       vertexCount:
         "vertexCount" in mesh ? mesh.vertexCount : mesh.vertices.length,
@@ -3243,7 +3245,7 @@ mcp.registerTool(
   {
     title: "Import a project 3D model",
     description:
-      "Import a GLB, OBJ, STL, STEP/STP, or face-bearing PLY already stored under the workspace files/ directory. Creates one movable CADground scene object with one or more mesh components. Units and placement are explicit; defaults are format-aware (GLB/OBJ meters, STEP/STL millimeters, PLY meters; GLB/OBJ Y-up, others Z-up). Point-only PLY belongs in the source layer and is rejected here.",
+      "Import STEP/STP, IFC, GLB, OBJ, STL or a face-bearing PLY from files/. Creates a movable object. STEP exports reuse exact original geometry. IFC components expose element IDs, scalar properties and quantities. STEP/STL default to millimeters, other formats to meters. GLB/OBJ/IFC import Y-up, others Z-up. Display bounds use the mesh. stepSurfaceAreaM2 is measured on the original STEP faces.",
     inputSchema: {
       project_file_path: z
         .string()
@@ -3255,6 +3257,7 @@ mcp.registerTool(
       scale_multiplier: positiveNumber.optional().default(1),
       source_up_axis: z.enum(["Y", "Z"]).optional(),
       anchor: z.enum(["origin", "bottom-center"]).optional().default("bottom-center"),
+      rotation: vec3Schema.optional().describe("Degrees about the selected anchor, applied around world X, then Y, then Z."),
       position: vec3Schema.optional().default([0, 0, 0]),
     },
     annotations: {
@@ -3271,6 +3274,7 @@ mcp.registerTool(
     scale_multiplier,
     source_up_axis,
     anchor,
+    rotation,
     position,
   }) =>
     traceToolCall(
@@ -3282,6 +3286,7 @@ mcp.registerTool(
         scale_multiplier,
         source_up_axis,
         anchor,
+        rotation,
         position,
       },
       () =>
@@ -3295,6 +3300,7 @@ mcp.registerTool(
                 unit,
                 scaleMultiplier: scale_multiplier,
                 sourceUpAxis: source_up_axis,
+                ...(rotation && { rotation: toVec3(rotation) }),
                 anchor,
                 position: toVec3(position),
               },
@@ -3327,9 +3333,10 @@ mcp.registerTool(
   {
     title: "Move a scene object",
     description:
-      "Translate every CAD component owned by one scene object, including child objects, by the same relative [x,y,z] meter delta. Returns compact object and component summaries plus the model revision. The surveyed planningVolume stays fixed; the returned geometryVolume is recomputed from the moved CAD. Use get_object for geometry details.",
+      "Set an imported model’s optional absolute rotation about its anchor. Translate every CAD component owned by one scene object, including child objects, by the same relative [x,y,z] meter delta. Returns compact object and component summaries plus the model revision. The surveyed planningVolume stays fixed; the returned geometryVolume is recomputed from the moved CAD. Use get_object for geometry details.",
     inputSchema: {
       id: z.string().min(1),
+      rotation: vec3Schema.optional().describe("Imported models only. Absolute degrees about world X, then Y, then Z."),
       translation: vec3Schema.describe(
         "Relative [x,y,z] translation in scene meters",
       ),
@@ -3341,14 +3348,15 @@ mcp.registerTool(
       openWorldHint: false,
     },
   },
-  ({ id, translation }) =>
-    traceToolCall("move_object", { id, translation }, () =>
+  ({ id, translation, rotation }) =>
+    traceToolCall("move_object", { id, translation, rotation }, () =>
       safely(async () => {
         const moved = (await bridge.call({
           type: "object.move",
           args: {
             id,
             translation: toVec3(translation),
+            ...(rotation && { rotation: toVec3(rotation) }),
           },
         })) as {
           object: SceneObjectState;

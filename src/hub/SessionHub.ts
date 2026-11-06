@@ -1,5 +1,5 @@
 import { appendChatFileReferences } from "../chatAttachments";
-import { runtimeUploadPolicy, uploadRejection, UploadPolicyError, MAX_PROJECT_FILE_BYTES, MAX_CHAT_ATTACHMENTS, MAX_CHAT_IMAGE_BYTES } from "../uploadPolicy";
+import { isModelFile, isProjectModelPath, runtimeUploadPolicy, uploadRejection, UploadPolicyError, MAX_PROJECT_FILE_BYTES, MAX_CHAT_ATTACHMENTS, MAX_CHAT_IMAGE_BYTES } from "../uploadPolicy";
 import { CODEX_MODEL_CATALOG_ARGS } from "../codex/modelCatalog";
 import { codexInvocation } from "../codex/localMode";
 import { createHash, randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
@@ -112,7 +112,7 @@ import type {
   SurfaceIntegrityStatus,
   ReconstructionGateState,
 } from "../bridge/protocol";
-import { BROWSER_PROTOCOL_VERSION } from "../bridge/protocol";
+import { BROWSER_PROTOCOL_VERSION, MAX_BROWSER_MESSAGE_BYTES } from "../bridge/protocol";
 import {
   convertPointCloud,
   getConversionCapabilities,
@@ -124,6 +124,7 @@ import {
 } from "../conversion/ensureCopc";
 import {
   safeUploadFilename,
+  inspectPly,
   SUPPORTED_POINT_CLOUD_INPUT_EXTENSIONS,
 } from "../conversion/inspectSource";
 import type {
@@ -140,7 +141,7 @@ import {
   resolveWorkspacePath,
   WorkspaceFileError,
 } from "./workspaceFiles";
-import { DEMO_SCENES, demoSceneById } from "../demoScenes";
+import { ADDITIONAL_DEMO_SCENES, DEMO_SCENES, demoSceneById } from "../demoScenes";
 import { prepareProjectDemo, readProjectDemo, type ProjectSetup, type PreparedProjectDemo } from "./projectSetup";
 import {
   exportCadScene,
@@ -179,7 +180,6 @@ import {
 import {
   sceneKeyFromUrlValue,
   sceneSourceKey,
-  sceneStorageId,
   sceneUrlValue,
 } from "../sceneIdentity";
 import { CodexConversationService } from "../codex/CodexConversationService";
@@ -400,6 +400,16 @@ export interface ManagedWorkspaceState {
   >;
 }
 
+// A model scene uses the original filename in its URL. Even a valid filename can
+// exceed the disk component limit after URL encoding, particularly for Unicode.
+const sceneStorageId = (source: BrowserSceneDocument["source"]): string => {
+  const directory = `${source.kind}--${encodeURIComponent(source.id).replaceAll(".", "%2E")}`;
+  if (source.kind === "model" && directory.length > 255) {
+    return `model--${createHash("sha256").update(source.id).digest("hex")}`;
+  }
+  return directory;
+};
+
 export class SessionHub {
   private managedRenderer?: ManagedRenderer;
   private taskAccess?: BackgroundTaskAccess;
@@ -572,7 +582,7 @@ export class SessionHub {
     });
     this.webSockets = new WebSocketServer({
       noServer: true,
-      maxPayload: 64 * 1024 * 1024,
+      maxPayload: MAX_BROWSER_MESSAGE_BYTES,
     });
 
     this.server.on("upgrade", (request, socket, head) => {
@@ -5549,7 +5559,7 @@ export class SessionHub {
           return;
         }
         const body = await this.readJson<{ demoId?: unknown }>(request, {});
-        const demo = DEMO_SCENES.find((entry) => entry.id === body.demoId);
+        const demo = [...DEMO_SCENES, ...ADDITIONAL_DEMO_SCENES].find((entry) => entry.id === body.demoId);
         if (!demo) {
           this.sendJson(response, 400, { ok: false, error: "Choose one of the available demo scenes." });
           return;
@@ -6039,6 +6049,16 @@ export class SessionHub {
         }
         return;
       }
+      if (request.method === "GET" && url.pathname === "/project-scene") {
+        const key = sceneKeyFromUrlValue(url.searchParams.get("scene") ?? "");
+        const session = this.sceneSessions.get(key);
+        if (session?.document.source.kind !== "model") {
+          this.sendJson(response, 404, { ok: false, error: "This model scene has not been prepared." });
+          return;
+        }
+        this.sendJson(response, 200, { ok: true, document: session.document });
+        return;
+      }
       if (request.method === "POST" && url.pathname === "/project-scene") {
         if (!this.isAllowedBrowserOrigin(request)) {
           this.sendJson(response, 403, {
@@ -6047,7 +6067,7 @@ export class SessionHub {
           });
           return;
         }
-        const body = await this.readJson<{ filename?: unknown }>(request, {});
+        const body = await this.readJson<{ filename?: unknown; mode?: unknown }>(request, {});
         if (typeof body.filename !== "string") {
           this.sendJson(response, 400, {
             ok: false,
@@ -6065,10 +6085,16 @@ export class SessionHub {
           });
           return;
         }
-        this.assertUploadAllowed(filename, "scene");
+        const mode = body.mode ?? "auto";
+        if (mode !== "auto" && mode !== "scan" && mode !== "model") {
+          this.sendJson(response, 400, { ok: false, error: "Choose automatic, scan or model." });
+          return;
+        }
+        const modelFile = isModelFile(filename);
+        this.assertUploadAllowed(filename, modelFile && mode !== "scan" ? "file" : "scene");
         const extension = extname(filename).toLowerCase();
         if (
-          !SUPPORTED_POINT_CLOUD_INPUT_EXTENSIONS.includes(
+          !(modelFile && mode !== "scan") && !SUPPORTED_POINT_CLOUD_INPUT_EXTENSIONS.includes(
             extension as (typeof SUPPORTED_POINT_CLOUD_INPUT_EXTENSIONS)[number],
           )
         ) {
@@ -6102,6 +6128,48 @@ export class SessionHub {
             ok: false,
             error: `${filename} is not a project file.`,
           });
+          return;
+        }
+        try {
+          let openAsModel = modelFile && extension !== ".glb" && extension !== ".ply";
+          if (mode === "model") {
+            if (!modelFile) throw new Error("This format can only be opened as a scan.");
+            openAsModel = true;
+          } else if (extension === ".ply" && mode === "auto") {
+            try {
+              const header = await inspectPly(inputPath);
+              openAsModel = Number(header.metadata.faceCount) > 0;
+            } catch (error) {
+              // The scan converter records malformed inputs in the conversion catalog.
+              console.warn(`Could not classify ${filename} from its PLY header.`, error);
+            }
+          }
+          if (openAsModel) {
+            const scene = `model:${filename}`;
+            let session = this.sceneSessions.get(scene);
+            if (!session) {
+              const { createModelProject } = await import("../import/modelProject");
+              const file = new File([new Uint8Array(await readFile(inputPath))], filename);
+              const document = await createModelProject(file);
+              // The browser opens a session by sending this document in a WebSocket hello.
+              if (Buffer.byteLength(JSON.stringify(document)) + 1024 > MAX_BROWSER_MESSAGE_BYTES) {
+                this.sendJson(response, 413, { ok: false, error: "The display geometry exceeds the editor’s 64 MiB scene-message limit. Export a smaller selection to open it as a model." });
+                return;
+              }
+              // Preserve edits if another request opened this model during parsing.
+              session = this.sceneSessions.get(scene) ?? { revision: 1, document };
+            }
+            const needsSave = !this.sceneSessions.has(scene) || this.pendingSessionSaves.has(scene);
+            this.useSceneSession(session);
+            if (needsSave) {
+              this.queueSessionSave(session);
+            }
+            await this.sessionSavePromise;
+            this.sendJson(response, 201, { ok: true, scene });
+            return;
+          }
+        } catch (error) {
+          this.sendJson(response, 422, { ok: false, status: "failed", error: error instanceof Error ? error.message : String(error) });
           return;
         }
         const id = randomUUID();
@@ -6288,6 +6356,17 @@ export class SessionHub {
           exported = await exportCadScene(
             this.session.document,
             body.format as CadExportFormat,
+            async projectFilePath => {
+              if (!isProjectModelPath(projectFilePath) || !/\.(stp|step)$/i.test(projectFilePath)) {
+                throw new Error("The original STEP must be a project file under files/.");
+              }
+              const path = await this.resolveProjectFile(projectFilePath);
+              const fileRelative = relative(await realpath(this.projectFilesRoot), path);
+              if (isAbsolute(fileRelative) || fileRelative === ".." || fileRelative.startsWith(`..${sep}`)) {
+                throw new Error("The original STEP must be stored in the project files directory.");
+              }
+              return new Blob([new Uint8Array(await readFile(path))]);
+            },
           );
         } catch (error) {
           console.error(
@@ -6322,7 +6401,7 @@ export class SessionHub {
           ok: true,
           conversions: this.conversionCatalog(),
           savedScenes: [...this.sceneSessions.values()]
-            .filter(({ document }) => document.source.kind === "builtin")
+            .filter(({ document }) => document.source.kind !== "shared-file")
             .map(({ document }) => ({
               value: sceneUrlValue(document.source),
               name: document.scene.pointCloud.name,

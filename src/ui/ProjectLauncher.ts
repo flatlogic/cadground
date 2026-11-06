@@ -1,9 +1,9 @@
 import { documentationLink } from "./documentationLink";
 import brandMark from "../design-system/assets/cadground-mark.svg";
 import "./project-launcher.scss";
-import { FREE_SCENE_EXTENSIONS, MAX_PROJECT_FILE_BYTES, uploadRejection, type UploadPolicy } from "../uploadPolicy";
+import { FREE_SCENE_EXTENSIONS, MODEL_IMPORT_EXTENSIONS, MAX_PROJECT_FILE_BYTES, projectSceneExtensions, uploadRejection, type UploadPolicy } from "../uploadPolicy";
 import { applyUploadAccept, loadUploadPolicy } from "./uploadPolicy";
-import { DEMO_SCENES, demoSceneById, type DemoSceneDefinition } from "../demoScenes";
+import { ADDITIONAL_DEMO_SCENES, DEMO_SCENES, demoSceneById, type DemoSceneDefinition } from "../demoScenes";
 import { appAssetUrl, sessionHubUrl } from "../runtimeUrls";
 import {
   browserUrlForWorkspace,
@@ -24,6 +24,7 @@ interface ProjectSceneResponse {
   ok: boolean;
   id?: string;
   previewAvailable?: boolean;
+  scene?: string;
   error?: string;
 }
 
@@ -119,7 +120,7 @@ export class ProjectLauncher {
               <span class="project-launcher-drop-icon" aria-hidden="true">${this.icon("M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5")}</span>
               <div class="project-launcher-drop-copy">
                 <h2 id="project-launcher-drop-title">Drop your files here</h2>
-                <p>3D scenes, point clouds, PDFs, images and supporting files.</p>
+                <p>Start with a point cloud or a 3D model. For Revit, upload an IFC export.</p>
                 <p id="project-launcher-formats" class="project-launcher-formats">Checking supported formats…</p>
               </div>
               <div class="project-launcher-drop-action">
@@ -140,6 +141,14 @@ export class ProjectLauncher {
                 <label for="project-launcher-primary">Scene to open</label>
                 <select id="project-launcher-primary"></select>
               </div>
+              <label id="project-launcher-model-mode" class="project-launcher-field" hidden>
+                <span>Open as</span>
+                <select id="project-launcher-mode">
+                  <option value="auto">Automatic</option>
+                  <option value="model">3D model (movable)</option>
+                  <option value="scan">Scan</option>
+                </select>
+              </label>
               <ul id="project-launcher-file-list" class="project-launcher-file-list"></ul>
               <button id="project-launcher-create" class="project-launcher-create" type="submit">Start with these files</button>
             </div>
@@ -154,10 +163,16 @@ export class ProjectLauncher {
             <div class="project-launcher-demo-grid">
               ${this.demoCards(DEMO_SCENES)}
             </div>
+            ${ADDITIONAL_DEMO_SCENES.length ? `<details class="project-launcher-more-demos">
+              <summary>More examples · ${ADDITIONAL_DEMO_SCENES.length} scenes</summary>
+              <div class="project-launcher-demo-grid">
+                ${this.demoCards(ADDITIONAL_DEMO_SCENES)}
+              </div>
+            </details>` : ""}
             <p class="project-launcher-note">${this.icon("m12 3 8 4v6c0 4-8 8-8 8s-8-4-8-8V7l8-4Zm-4 9 3 3 5-5")} A demo is copied into your project. Your changes stay yours.</p>
             <details class="project-launcher-credits">
               <summary>Scene sources and licenses</summary>
-              <ul>${DEMO_SCENES.filter((scene) => scene.licenseNoticeUrl).map((scene) => `
+              <ul>${[...DEMO_SCENES, ...ADDITIONAL_DEMO_SCENES].filter((scene) => scene.licenseNoticeUrl).map((scene) => `
                 <li><a href="${appAssetUrl(scene.licenseNoticeUrl!)}" target="_blank" rel="noopener noreferrer">${scene.title}</a> — ${scene.credit}</li>
               `).join("")}</ul>
             </details>
@@ -294,7 +309,7 @@ export class ProjectLauncher {
     const policy = await loadUploadPolicy(urlForWorkspace(sessionHubUrl("/upload-policy"), this.workspaceId ?? "default"));
     this.uploadPolicy = policy;
     applyUploadAccept(this.element<HTMLInputElement>("#project-launcher-files"), policy.fileExtensions);
-    this.element("#project-launcher-formats").textContent = policy.sceneExtensions.map(extension => extension.slice(1).toUpperCase()).join(" · ") +
+    this.element("#project-launcher-formats").textContent = projectSceneExtensions(policy).map(extension => extension.slice(1).toUpperCase()).join(" · ") +
       (policy.tier === "free" ? " · LAS/LAZ and conversion require Pro" : policy.remoteConversion ? " · Server conversion available" : "");
     if (!this.busy) {
       this.renderFiles();
@@ -307,7 +322,7 @@ export class ProjectLauncher {
     const selection = this.element("#project-launcher-selection");
     const select = this.element<HTMLSelectElement>("#project-launcher-primary");
     const previousPrimary = select.value;
-    const sceneExtensions: readonly string[] = this.uploadPolicy?.sceneExtensions ?? FREE_SCENE_EXTENSIONS;
+    const sceneExtensions: readonly string[] = this.uploadPolicy ? projectSceneExtensions(this.uploadPolicy) : [...FREE_SCENE_EXTENSIONS, ...MODEL_IMPORT_EXTENSIONS];
     const sceneFiles = files.filter((file) =>
       sceneExtensions.includes(extensionOf(file.name)),
     );
@@ -333,6 +348,12 @@ export class ProjectLauncher {
     const primary = this.element<HTMLSelectElement>(
       "#project-launcher-primary",
     ).value;
+    const mode = this.element<HTMLSelectElement>("#project-launcher-mode");
+    this.element("#project-launcher-model-mode").hidden = ![".glb", ".ply"].includes(extensionOf(primary));
+    if (mode.dataset.filename !== primary) {
+      mode.value = "auto";
+      mode.dataset.filename = primary;
+    }
     const list = this.element<HTMLUListElement>("#project-launcher-file-list");
     list.replaceChildren(
       ...this.files().map((file) => {
@@ -434,8 +455,9 @@ export class ProjectLauncher {
         const rejection = uploadRejection(policy, file.name);
         if (rejection) throw new Error(rejection);
       }
-      const sceneRejection = uploadRejection(policy, primaryName, "scene");
-      if (sceneRejection) throw new Error(sceneRejection);
+      if (!projectSceneExtensions(policy).includes(extensionOf(primaryName))) {
+        throw new Error("This file cannot start a scene.");
+      }
       this.setStatus("Preparing your project…");
       workspaceId = await this.projectWorkspace(name);
       this.showRecoveryLink(workspaceId);
@@ -465,6 +487,10 @@ export class ProjectLauncher {
       }
       this.setStatus(`Preparing ${primaryName} for display…`);
       const scene = await this.activateScene(workspaceId, primaryName);
+      if (scene.scene) {
+        this.openScene(workspaceId, scene.scene);
+        return;
+      }
       if (!scene.id || !scene.previewAvailable) {
         throw new Error(
           "All files were saved, but CADground could not create a displayable scene preview.",
@@ -561,7 +587,7 @@ export class ProjectLauncher {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename }),
+        body: JSON.stringify({ filename, mode: this.element<HTMLSelectElement>("#project-launcher-mode").value }),
       },
     );
     const body = (await response.json()) as ProjectSceneResponse;

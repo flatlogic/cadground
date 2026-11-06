@@ -1,3 +1,7 @@
+import { Vector3 } from "three";
+import { triangleHasArea } from "../geometry/triangleDistance";
+import { modelRotation } from "../geometry/modelRotation";
+import { isProjectModelPath } from "../uploadPolicy";
 import { DroneCamera } from "./DroneCamera";
 import type {
   CadgroundCommand,
@@ -935,6 +939,7 @@ export class CadgroundEngine {
       const mesh: MeshState = {
         id: `mesh-${firstMeshId + index}`,
         name: partName.slice(0, 120),
+        ...(part.ifc && { ifc: structuredClone(part.ifc) }),
         vertices: structuredClone(part.vertices),
         faces: structuredClone(part.faces),
         color: part.color ?? "#aeb8c4",
@@ -1317,6 +1322,7 @@ export class CadgroundEngine {
   moveObject(
     id: string,
     translation: Vec3,
+    rotation?: Vec3,
   ): {
     object: SceneObjectState;
     translation: Vec3;
@@ -1326,7 +1332,16 @@ export class CadgroundEngine {
     const object = this.requireObject(id);
     const componentIds = this.componentIdsForObject(id);
     const [x, y, z] = translation;
-    if (x === 0 && y === 0 && z === 0) {
+    const source = object.importedModel;
+    const previousRotation = source?.rotation ?? [0, 0, 0];
+    if (rotation) {
+      this.assertFinite(rotation);
+      if (!source) {
+        throw new Error("Rotation is available for imported model objects.");
+      }
+    }
+    const rotateModel = rotation && rotation.some((v, i) => v !== previousRotation[i]);
+    if (!rotateModel && x === 0 && y === 0 && z === 0) {
       return {
         object: cloneObject(object),
         translation: [...translation] as Vec3,
@@ -1334,6 +1349,22 @@ export class CadgroundEngine {
           this.cloneCadComponent(componentId),
         ),
       };
+    }
+
+    if (rotateModel && source) {
+      const meshes = componentIds.map(componentId => this.requireMesh(componentId));
+      const delta = modelRotation(rotation).multiply(modelRotation(previousRotation).invert());
+      const anchor = new Vector3(...source.position);
+      const rotatePoint = (p: Vec3): Vec3 => new Vector3(...p).sub(anchor).applyQuaternion(delta).add(anchor).toArray();
+      for (const mesh of meshes) {
+        mesh.vertices = mesh.vertices.map(rotatePoint);
+      }
+      if (object.planningVolume) {
+        const volume = object.planningVolume;
+        volume.center = rotatePoint(volume.center);
+        volume.axes = volume.axes.map(axis => new Vector3(...axis).applyQuaternion(delta).toArray()) as [Vec3, Vec3, Vec3];
+      }
+      source.rotation = [...rotation];
     }
 
     for (const componentId of componentIds) {
@@ -1813,6 +1844,7 @@ export class CadgroundEngine {
         return this.moveObject(
           command.args.id,
           command.args.translation,
+          command.args.rotation,
         );
       case "region.add":
         return this.addRegion(
@@ -1956,6 +1988,7 @@ export class CadgroundEngine {
       faces,
       color: mesh.color,
       visible: mesh.visible,
+      ...(mesh.ifc && { ifc: structuredClone(mesh.ifc) }),
       ...(mesh.reference ? { reference: true } : {}),
       ...(mesh.reconstruction
         ? { reconstruction: structuredClone(mesh.reconstruction) }
@@ -2762,7 +2795,7 @@ export class CadgroundEngine {
         throw new Error(`Imported model ${item.id} needs its original filename.`);
       }
       if (
-        !(["glb", "ply", "stl", "obj", "step"] as const).includes(
+        !(["glb", "ply", "stl", "obj", "step", "ifc"] as const).includes(
           source.format,
         )
       ) {
@@ -2775,10 +2808,7 @@ export class CadgroundEngine {
       ) {
         throw new Error(`Imported model ${item.id} has an unknown source unit.`);
       }
-      if (
-        !source.projectFilePath.startsWith("files/") ||
-        source.projectFilePath.includes("..")
-      ) {
+      if (!isProjectModelPath(source.projectFilePath)) {
         throw new Error(
           `Imported model ${item.id} needs a safe workspace file path.`,
         );
@@ -2800,6 +2830,9 @@ export class CadgroundEngine {
         throw new Error(`Imported model ${item.id} has an unknown anchor.`);
       }
       this.assertFinite(source.position);
+      if (source.rotation) {
+        this.assertFinite(source.rotation);
+      }
     }
     if (item.assignedDroneId && !drones.has(item.assignedDroneId)) {
       throw new Error(
@@ -3273,19 +3306,7 @@ export class CadgroundEngine {
       for (let index = 1; index < face.length - 1; index += 1) {
         const left = mesh.vertices[face[index]!]!;
         const right = mesh.vertices[face[index + 1]!]!;
-        const ax = left[0] - origin[0];
-        const ay = left[1] - origin[1];
-        const az = left[2] - origin[2];
-        const bx = right[0] - origin[0];
-        const by = right[1] - origin[1];
-        const bz = right[2] - origin[2];
-        const crossX = ay * bz - az * by;
-        const crossY = az * bx - ax * bz;
-        const crossZ = ax * by - ay * bx;
-        if (
-          crossX * crossX + crossY * crossY + crossZ * crossZ >
-          1e-18
-        ) {
+        if (triangleHasArea(origin, left, right)) {
           hasArea = true;
           break;
         }

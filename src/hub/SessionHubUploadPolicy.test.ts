@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { demoSceneById } from "../demoScenes";
 import { SessionHub } from "./SessionHub";
 import { convertPointCloud } from "../conversion/convertPointCloud";
 
@@ -47,6 +48,20 @@ describe("Free upload restrictions", () => {
     });
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ ok: false, error: expect.stringContaining("Pro") });
+  });
+
+  it.runIf(demoSceneById("hotel-alba-tampa"))("streams a prepared survey on Free without requiring a server conversion", async () => {
+    await start();
+    const response = await fetch(`${hub.origin}/builtin-scenes/hotel-alba-tampa/ensure-copc`, { method: "POST" });
+    expect(response.status).toBe(200);
+    const { conversion } = await response.json();
+    expect(conversion).toMatchObject({ status: "ready", preview: { format: "COPC", pointCount: 86_528_198 } });
+    const range = await fetch(`${hub.origin}${conversion.previewUrl}`, { headers: { Range: "bytes=0-374" } });
+    expect(range.status).toBe(206);
+    const header = Buffer.from(await range.arrayBuffer());
+    expect(header.length).toBe(375);
+    expect(header.toString("ascii", 0, 4)).toBe("LASF");
+    expect(header.readBigUInt64LE(247)).toBe(86_528_198n);
   });
 
   it("keeps PDF attachments and native PLY scenes working on Free", async () => {

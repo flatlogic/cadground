@@ -73,6 +73,11 @@ export type SceneSourceIdentity =
       kind: "shared-file";
       id: string;
       name: string;
+    }
+  | {
+      kind: "model";
+      id: string;
+      name: string;
     };
 
 export interface ActiveSceneIdentity {
@@ -514,6 +519,7 @@ export interface MeshReconstructionProvenance {
 }
 
 export interface MeshState {
+  ifc?: IfcElement;
   id: string;
   name: string;
   vertices: Vec3[];
@@ -586,7 +592,8 @@ export type ImportedModelFormat =
   | "ply"
   | "stl"
   | "obj"
-  | "step";
+  | "step"
+  | "ifc";
 
 export type ImportedModelUnit =
   | "meters"
@@ -606,11 +613,26 @@ export interface ImportedModelSource {
   scaleToMeters: number;
   sourceUpAxis: "Y" | "Z";
   anchor: ImportedModelAnchor;
+  /** Applied about the selected anchor, in world X, then Y, then Z degrees. */
+  rotation?: Vec3;
+  /** Digest of the original STEP file used to generate this object's display mesh. */
+  sha256?: string;
+  /** Surface area evaluated on the imported STEP faces, in square meters. */
+  stepSurfaceAreaM2?: number;
+  importWarnings?: string[];
   /** World-space position of the selected model anchor, in meters. */
   position: Vec3;
 }
 
+export interface IfcElement {
+  expressId: number;
+  globalId: string;
+  type: string;
+  properties: Record<string, Record<string, string | number | boolean>>;
+}
+
 export interface ImportedModelPart {
+  ifc?: IfcElement;
   name: string;
   vertices: Vec3[];
   faces: number[][];
@@ -1039,6 +1061,7 @@ export type CadgroundCommand =
       args: {
         id: string;
         translation: Vec3;
+        rotation?: Vec3;
       };
     }
   | {

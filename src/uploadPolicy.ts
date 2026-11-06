@@ -11,9 +11,22 @@ export interface UploadPolicy {
 }
 
 export const FREE_SCENE_EXTENSIONS = [".pcd", ".ply", ".glb", ".e57"] as const;
+export const MODEL_IMPORT_EXTENSIONS = [".glb", ".ply", ".stl", ".obj", ".step", ".stp", ".ifc"] as const;
+
+export const isModelFile = (name: string): boolean =>
+  MODEL_IMPORT_EXTENSIONS.some(extension => name.toLowerCase().endsWith(extension));
+
+export const isProjectModelPath = (path: string): boolean =>
+  path.startsWith("files/") && isModelFile(path) && !path.includes("\\") && !path.includes("\0") &&
+  path.split("/").every(part => part !== "" && part !== "." && part !== "..");
+
+export const projectSceneExtensions = (policy: UploadPolicy): string[] => {
+  const models = MODEL_IMPORT_EXTENSIONS.filter(extension => !uploadRejection(policy, extension));
+  return [...new Set([...policy.sceneExtensions, ...models])];
+};
+
 const FREE_FILE_EXTENSIONS = [
-  ...FREE_SCENE_EXTENSIONS,
-  ".stl", ".obj", ".mtl", ".step", ".stp",
+  ...new Set([...FREE_SCENE_EXTENSIONS, ...MODEL_IMPORT_EXTENSIONS]), ".mtl",
   ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg",
   ".txt", ".md", ".csv", ".json",
 ];

@@ -12,4 +12,4 @@ The repository license applies to CADground-owned material. Keep the following c
 
 The gallery previews depict the corresponding licensed scenes. The roof and room are distributed with their attribution notices. The generated sphere and gabled-building geometry are test fixtures.
 
-Node packages are acquired during `npm ci` using the versions and integrity hashes in `package-lock.json`. Each package retains its own license. In particular, `replicad-opencascadejs` declares LGPL-2.1-only and includes its license. The Claude Agent SDK supplies its own terms in the installed `LICENSE.md`. Optional native reconstruction tools also retain their upstream terms.
+Node packages are acquired during `npm ci` using the versions and integrity hashes in `package-lock.json`. Each package retains its own license. In particular, `replicad-opencascadejs` declares LGPL-2.1-only and includes its license. `web-ifc` supplies the IFC parser and WebAssembly binaries under MPL-2.0. The Claude Agent SDK supplies its own terms in the installed `LICENSE.md`. Optional native reconstruction tools also retain their upstream terms.

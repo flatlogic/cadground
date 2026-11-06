@@ -15,6 +15,10 @@ Open **http://127.0.0.1:5173/** in a WebGL2-capable browser. Select **Roof inspe
 
 Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npm start` again and open the existing project to continue. Local projects and outputs are under `.local/projects/` by default.
 
+## Open a CAD model
+
+Drop a STEP/STP, IFC, OBJ, STL, GLB or mesh PLY into the project launcher. For Revit, export the model as IFC. Select **Start with these files**. IFC objects retain their element IDs and properties. For STEP export, CADground uses the original STEP surfaces and solids with their placement. You can also add a scan to the same project.
+
 ## Connect your AI agent
 
 Give your agent the repository URL and ask it to follow [AGENTS.md](AGENTS.md). If its client supports stdio MCP, configure a server named `cadground`. Replace the example path with the absolute path to your clone:

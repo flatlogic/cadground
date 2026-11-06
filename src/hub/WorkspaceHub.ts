@@ -23,6 +23,7 @@ import {
   DEFAULT_WORKSPACE_ID,
   normalizeWorkspaceId,
 } from "../workspaces";
+import { MAX_BROWSER_MESSAGE_BYTES } from "../bridge/protocol";
 import {
   DEFAULT_WORKSPACE_STATE_ROOT,
   SessionHub,
@@ -98,7 +99,7 @@ export class WorkspaceHub {
     });
     this.webSockets = new WebSocketServer({
       noServer: true,
-      maxPayload: 64 * 1024 * 1024,
+      maxPayload: MAX_BROWSER_MESSAGE_BYTES,
     });
     this.server.on("upgrade", (request, socket, head) => {
       let workspace: WorkspaceEntry;
