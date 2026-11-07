@@ -7,8 +7,8 @@ CADground is a 3D workspace for AI agents. A browser displays point clouds, mesh
 Install Git and Node.js 24 with npm. Then run:
 
 ```sh
-git clone https://github.com/flatlogic/cadground-open-source.git
-cd cadground-open-source
+git clone https://github.com/flatlogic/cadground.git
+cd cadground
 npm ci
 npm start
 ```
@@ -48,7 +48,7 @@ Try asking *“Find my open CADground project, take a picture, and measure the d
 | Scaniverse room | 681,270 colored LiDAR points from an indoor scan | Included, 10.2 MB |
 | Transmission tower 22 | 52,294,655 measured survey points plus an aligned textured mesh | Separate download, 346.7 MB |
 
-For the tower, download `cadground-transmission-tower-22-v1.zip` from the [CADground releases](https://github.com/flatlogic/cadground-open-source/releases). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
+For the tower, download `cadground-transmission-tower-22-v1.zip` from the [CADground releases](https://github.com/flatlogic/cadground/releases). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
 
 ## Development and licensing
 
