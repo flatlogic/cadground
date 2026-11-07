@@ -1,19 +1,19 @@
-name: Test shared editor
+name: Check published source
 on:
   push:
     branches: [master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: tested-editor
-  cancel-in-progress: false
+  group: editor-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   editor:
-    if: github.repository == 'flatlogic/cadground-open-source' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -25,15 +25,3 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test -- --reporter=dot
-      - name: Mark the tested revision
-        shell: bash
-        run: |
-          set -euo pipefail
-          latest=$(git ls-remote origin refs/heads/master | cut -f1)
-          if [[ "$latest" != "$GITHUB_SHA" ]]; then
-            echo "A newer push will update tested-editor." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          previous=$(git ls-remote --refs origin refs/tags/tested-editor | cut -f1)
-          git push --force-with-lease="refs/tags/tested-editor:$previous" origin "$GITHUB_SHA:refs/tags/tested-editor"
-          echo "Built and tested editor: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

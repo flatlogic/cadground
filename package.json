@@ -3,12 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "imports": {
-    "#demo-catalog": {
-      "node": "./src/demoCatalog.node.ts",
-      "default": "./src/demoCatalog.browser.ts"
-    }
-  },
   "engines": {
     "node": ">=24"
   },
@@ -67,6 +61,12 @@
   "overrides": {
     "@hono/node-server": "2.0.11",
     "sharp": "0.35.3"
+  },
+  "imports": {
+    "#demo-catalog": {
+      "node": "./src/demoCatalog.node.ts",
+      "default": "./src/demoCatalog.browser.ts"
+    }
   },
   "license": "Apache-2.0"
 }

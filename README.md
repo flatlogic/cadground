@@ -4,9 +4,11 @@ CADground is a 3D workspace for AI agents. A browser displays point clouds, mesh
 
 ## Run it locally
 
-Install Git and Node.js 24 with npm. Clone this repository using its **Code** URL, open a terminal in the clone and run:
+Install Git and Node.js 24 with npm. Then run:
 
 ```sh
+git clone https://github.com/flatlogic/cadground-open-source.git
+cd cadground-open-source
 npm ci
 npm start
 ```
@@ -46,10 +48,10 @@ Try asking *“Find my open CADground project, take a picture, and measure the d
 | Scaniverse room | 681,270 colored LiDAR points from an indoor scan | Included, 10.2 MB |
 | Transmission tower 22 | 52,294,655 measured survey points plus an aligned textured mesh | Separate download, 346.7 MB |
 
-For the tower, obtain `cadground-transmission-tower-22-v1.zip` supplied separately with the release. Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
+For the tower, download `cadground-transmission-tower-22-v1.zip` from the [CADground releases](https://github.com/flatlogic/cadground-open-source/releases). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
 
 ## Development and licensing
 
-Run `npm test` for the test suite and `npm run build` to type-check and build the frontend. See the [local development guide](docs/local-development.md) for configurable ports, project storage, built-in AI and optional geometry tools.
+Run `npm test` for the test suite and `npm run build` to type-check and build the frontend. See the [local development guide](docs/local-development.md) for configurable ports, project storage, built-in AI and optional geometry tools. For fixes and suggestions, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 CADground-owned source is licensed under Apache 2.0. The font, model catalog, dependencies and example datasets carry their own terms. [License](LICENSE) · [Third-party notices and scene credits](THIRD_PARTY_NOTICES.md)

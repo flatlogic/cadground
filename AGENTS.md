@@ -1,6 +1,6 @@
 # Working with CADground
 
-Use the existing directory and default branch, `master`. Get explicit maintainer approval before creating another branch, worktree, clone or project copy. Shared editor fixes belong in this repository. See [repository development](docs/repository-development.md) for tested revisions and downstream use.
+Use the existing checkout and branch. Get the user's explicit approval before creating an additional branch, worktree, clone or project copy. Maintainers publish this repository through an automated export from the primary CADground source; read [CONTRIBUTING.md](CONTRIBUTING.md) before integrating changes.
 
 Use Node.js 24 and npm. From the root of the clone, run `npm ci` then `npm start`. Read the [README](README.md) for local URLs, storage and the optional tower. Open the browser, choose the roof or room, and keep its project tab open. The local editor works before a model provider is configured.
 

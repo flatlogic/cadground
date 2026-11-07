@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterAll, expect, it } from "vitest";
+import builtInCatalog from "./demoCatalog.json" with { type: "json" };
 
 const directory = mkdtempSync(join(tmpdir(), "cadground-catalog-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -21,7 +22,7 @@ function loadCatalog(path?: string) {
 it("uses the included examples without external configuration", () => {
   const result = loadCatalog();
   expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout).scenes).toHaveLength(3);
+  expect(JSON.parse(result.stdout).scenes).toEqual(builtInCatalog.featured);
 });
 
 it("uses the configured catalog for both gallery entries and server lookup", () => {
