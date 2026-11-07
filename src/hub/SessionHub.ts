@@ -549,7 +549,7 @@ export class SessionHub {
     objectSurfaceExtractor: ObjectSurfaceExtractor =
       extractObjectSurface,
     builtinConversionRoot = DEFAULT_BUILTIN_CONVERSION_ROOT,
-    publicAssetRoot = fileURLToPath(new URL("../../", import.meta.url)),
+    publicAssetRoot = process.env.CADGROUND_ASSET_ROOT ?? fileURLToPath(new URL("../../", import.meta.url)),
     demoLibraryRoot = process.env.CADGROUND_DEMO_LIBRARY_ROOT ?? "/opt/cadground/scenes",
   ) {
     this.host = host;

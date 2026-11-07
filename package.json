@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#demo-catalog": {
+      "node": "./src/demoCatalog.node.ts",
+      "default": "./src/demoCatalog.browser.ts"
+    }
+  },
   "engines": {
     "node": ">=24"
   },

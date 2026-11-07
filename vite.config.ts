@@ -1,6 +1,7 @@
 import { defineConfig, type ProxyOptions } from "vite";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { readDemoCatalog } from "./src/demoCatalog.node";
 
 const basePath = process.env.CADGROUND_BASE_PATH ?? "/";
 if (!basePath.startsWith("/") || !basePath.endsWith("/")) {
@@ -62,6 +63,7 @@ export default defineConfig({
     },
   }],
   define: {
+    "import.meta.env.CADGROUND_DEMO_CATALOG_DATA": JSON.stringify(readDemoCatalog()),
     "import.meta.env.CADGROUND_CLOUD_LOCAL": JSON.stringify(process.env.CADGROUND_CLOUD_LOCAL ?? ""),
     "import.meta.env.CADGROUND_LOCAL_MODE": JSON.stringify(process.env.CADGROUND_LOCAL_MODE ?? ""),
     "import.meta.env.CADGROUND_LOCAL_AI_PROVIDER": JSON.stringify(process.env.CADGROUND_LOCAL_AI_PROVIDER ?? "codex"),

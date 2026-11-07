@@ -9,6 +9,18 @@ import { runtimeUploadPolicy } from "../uploadPolicy";
 afterEach(() => vi.unstubAllEnvs());
 
 describe("local subscription mode", () => {
+  it("passes explicitly configured local examples to the server", () => {
+    expect(localEnvironment({
+      CADGROUND_LOCAL_DEMO_CATALOG: "/examples/catalog.json",
+      CADGROUND_LOCAL_ASSET_ROOT: "/examples",
+      CADGROUND_LOCAL_DEMO_LIBRARY_ROOT: "/datasets",
+    })).toMatchObject({
+      CADGROUND_DEMO_CATALOG: "/examples/catalog.json",
+      CADGROUND_ASSET_ROOT: "/examples",
+      CADGROUND_DEMO_LIBRARY_ROOT: "/datasets",
+    });
+  });
+
   it("does not inherit cloud billing, API credentials, converters or desktop internals", () => {
     const env = localEnvironment({ Path: "test-path", SystemRoot: "C:/Windows", SystemDrive: "C:", ProgramData: "C:/ProgramData", CODEX_HOME: "C:/Codex home",
       OPENAI_API_KEY: "api-key", OPENAI_BASE_URL: "https://proxy.invalid", PROJECT_UUID: "cloud-project",

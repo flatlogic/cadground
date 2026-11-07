@@ -1,4 +1,4 @@
-import catalog from "./demoCatalog.json" with { type: "json" };
+import catalog from "#demo-catalog";
 import type { PointCloudTransform } from "./clouds/loadPointCloud";
 
 export interface DemoSceneDefinition {

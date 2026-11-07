@@ -1,5 +1,7 @@
 # Working with CADground
 
+Use the existing directory and default branch, `master`. Get explicit maintainer approval before creating another branch, worktree, clone or project copy. Shared editor fixes belong in this repository. See [repository development](docs/repository-development.md) for tested revisions and downstream use.
+
 Use Node.js 24 and npm. From the root of the clone, run `npm ci` then `npm start`. Read the [README](README.md) for local URLs, storage and the optional tower. Open the browser, choose the roof or room, and keep its project tab open. The local editor works before a model provider is configured.
 
 Before using a CADground MCP tool, read the complete [CADground skill](.agents/skills/cadground/SKILL.md). The server also supplies it through `get_cadground_skill`. Keep the measurement and reconstruction guidance in [llms-read-this.md](llms-read-this.md).

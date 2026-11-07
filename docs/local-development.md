@@ -24,6 +24,14 @@ The optional file supports provider-specific `command`, `model`, `effort` and `e
 
 ## Working on the code
 
+### Custom examples
+
+The included catalog is `src/demoCatalog.json`. A deployment can supply another JSON file with the same `featured`, `additional` and `legacy` arrays. Set `CADGROUND_LOCAL_DEMO_CATALOG` to its absolute path before `npm start`. Set `CADGROUND_LOCAL_ASSET_ROOT` to a directory containing its `scenes/` folder. If the scene folder links to an external dataset library, also set `CADGROUND_LOCAL_DEMO_LIBRARY_ROOT` to that library's absolute path. These settings change the examples without changing editor source. They do not grant a dataset license.
+
+For `npm run build` and a separately started server, use `CADGROUND_DEMO_CATALOG`, `CADGROUND_ASSET_ROOT` and `CADGROUND_DEMO_LIBRARY_ROOT` directly. Use the same catalog when building the browser and starting Node, and rebuild after changing it. Gallery thumbnails must be available in `public/` at the paths specified in the catalog. Without these settings, the included examples and normal local startup are unchanged. Invalid catalog paths or JSON fail at startup/build.
+
+### Validation
+
 Run `npm test` and `npm run build`. To run a single test, use `npm test -- src/demoScenes.test.ts`. Keep the npm development dependencies installed for source use. Vite serves the frontend and the TypeScript loader runs the server.
 
 The normal examples run from a browser and Node. Optional numerical reconstruction installs a Python environment with `npm run setup:poisson`. The broader `npm run setup:reconstruction` also builds a Linux C++ PolyFit worker and requires CGAL, Eigen, GLPK, GMP and MPFR. Hardware and scan size determine memory use. The prepared tower opens directly on the basic local setup.
