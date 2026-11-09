@@ -10,7 +10,16 @@ A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatl
 
 ![CADground displaying the included roof scan through the agent's drone camera](docs/media/roof-inspection.png)
 
-[Watch the short demonstration](docs/media/first-measurement.webm) · [Make your first measurement](docs/first-measurement.md) · [Use CADground Cloud](https://cadground.ai/)
+[Make your first measurement](docs/first-measurement.md) · [Use CADground Cloud](https://cadground.ai/)
+
+<details>
+<summary>Watch a 24-second demonstration: fly around the roof, take a picture and review a measurement</summary>
+
+![Recorded CADground inspection and saved measurement report](docs/media/first-measurement.gif)
+
+[Download the full-resolution MP4](docs/media/first-measurement.mp4?raw=true). The recording uses the included Roof inspection scan; the walkthrough links the picture, endpoint coordinates and measured result.
+
+</details>
 
 ## Choose how to run it
 
