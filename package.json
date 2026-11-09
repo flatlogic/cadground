@@ -1,6 +1,6 @@
 {
   "name": "cadground",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -23,7 +23,8 @@
     "generate:fixtures": "node --import tsx scripts/generate-gabled-building.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run --exclude \".local/**\""
+    "test": "vitest run --exclude \".local/**\"",
+    "test:startup": "node scripts/local-startup-smoke.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.4.0",

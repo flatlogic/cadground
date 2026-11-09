@@ -32,6 +32,8 @@ For `npm run build` and a separately started server, use `CADGROUND_DEMO_CATALOG
 
 ### Validation
 
-Run `npm test` and `npm run build`. To run a single test, use `npm test -- src/demoScenes.test.ts`. Keep the npm development dependencies installed for source use. Vite serves the frontend and the TypeScript loader runs the server.
+Run `npm test`, `npm run build` and `npm run test:startup`. To run a single test, use `npm test -- src/demoScenes.test.ts`. Keep the npm development dependencies installed for source use. Vite serves the frontend and the TypeScript loader runs the server.
+
+The startup check starts the local editor on available ports, checks its HTTP endpoints, and connects to stdio MCP from a different working directory containing spaces. It uses a temporary project directory, stops its own processes, and removes that test data when finished. It does not call a model provider. CI runs installation, build and this check on Ubuntu, Windows and macOS with Node.js 24; the full unit/integration suite runs on Ubuntu. Browser rendering and live provider authentication still need an interactive check such as the [first-measurement walkthrough](first-measurement.md).
 
 The normal examples run from a browser and Node. Optional numerical reconstruction installs a Python environment with `npm run setup:poisson`. The broader `npm run setup:reconstruction` also builds a Linux C++ PolyFit worker and requires CGAL, Eigen, GLPK, GMP and MPFR. Hardware and scan size determine memory use. The prepared tower opens directly on the basic local setup.

@@ -1,8 +1,31 @@
 # CADground
 
-CADground is a 3D workspace for AI agents working with real-world scans. A browser displays point clouds, meshes and editable CAD geometry. A local Node.js server keeps your projects on disk and connects your agent to the scene through the Model Context Protocol (MCP).
+CADground is a 3D workspace for AI agents working with real-world scans.
+
+It lets your agent fly around a captured site, look at it from different angles, take pictures, do measurements and reconstruct editable CAD geometry. Think of an engineer visiting a site to inspect and measure it: CADground gives an AI agent a similar set of tools to work with the captured 3D scene.
+
+Capture the site, open the scan and point your agent at what you need measured or reconstructed. It does the navigation and measurement work, and you review the results against the original scan.
 
 A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatlogic.com/).
+
+![CADground displaying the included roof scan through the agent's drone camera](docs/media/roof-inspection.png)
+
+[Watch the short demonstration](docs/media/first-measurement.webm) · [Make your first measurement](docs/first-measurement.md) · [Use CADground Cloud](https://cadground.ai/)
+
+## Choose how to run it
+
+| | Open source on your computer | [CADground Cloud](https://cadground.ai/) |
+| --- | --- | --- |
+| Getting started | Clone this repository and install Node.js dependencies | Sign in and open a project in your browser |
+| Running the editor | You run the local server and keep it updated | CADground runs and updates the hosted service |
+| Projects and files | Stored on your disk; you manage backups | Stored in your Cloud project |
+| AI agents | Connect your own MCP client or use built-in harness connections with your provider configuration | Hosted AI access and usage are managed by your Cloud plan; external agent access depends on the plan |
+| Cost | No CADground subscription for the local editor; your chosen model provider may charge for AI | Free and commercial plans; see [current plans](https://cadground.ai/pricing/) |
+| Help | Repository documentation and GitHub issues | Cloud support and enterprise arrangements through CADground |
+
+Both use the shared CADground editor. Local use needs no Cloud account. Connecting an agent to a remote model provider can send prompts, pictures and tool results to that provider, even when the project itself is stored locally.
+
+The application consists of a browser UI for point clouds, meshes and CAD geometry, plus a local Node.js server for project files and agent connections. Agents use the Model Context Protocol (MCP) to interact with the scene.
 
 ## Run it locally
 
@@ -18,6 +41,8 @@ npm start
 Open **http://127.0.0.1:5173/** in a WebGL2-capable browser. Select **Roof inspection** or **Scaniverse room**, then **Use this demo**. The first installation downloads npm dependencies. Both examples ship in ordinary Git and work offline after installation. You can use the editor and an external MCP client before configuring built-in AI.
 
 Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npm start` again and open the existing project to continue. Local projects and outputs are under `.local/projects/` by default.
+
+Follow the [first-measurement walkthrough](docs/first-measurement.md) for a complete example with an inspection picture, measured endpoints and a saved result. It also covers common setup problems.
 
 ## Open a CAD model
 
@@ -50,10 +75,10 @@ Try asking *“Find my open CADground project, take a picture, and measure the d
 | Scaniverse room | 681,270 colored LiDAR points from an indoor scan | Included, 10.2 MB |
 | Transmission tower 22 | 52,294,655 measured survey points plus an aligned textured mesh | Separate download, 346.7 MB |
 
-For the tower, download `cadground-transmission-tower-22-v1.zip` from the [CADground releases](https://github.com/flatlogic/cadground/releases). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
+For the tower, download [cadground-transmission-tower-22-v1.zip](https://github.com/flatlogic/cadground/releases/download/v0.1.0/cadground-transmission-tower-22-v1.zip) (the unchanged survey asset from 0.1.0). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
 
 ## Development and licensing
 
-Run `npm test` for the test suite and `npm run build` to type-check and build the frontend. See the [local development guide](docs/local-development.md) for configurable ports, project storage, built-in AI and optional geometry tools. For fixes and suggestions, read [CONTRIBUTING.md](CONTRIBUTING.md).
+Run `npm test` for the test suite, `npm run build` to type-check and build the frontend, and `npm run test:startup` to check local startup and MCP without model credentials. CI runs installation, build and startup checks on Linux, Windows and macOS; the full test suite runs on Linux. See the [local development guide](docs/local-development.md) for configurable ports, project storage, built-in AI and optional geometry tools. For fixes and suggestions, read [CONTRIBUTING.md](CONTRIBUTING.md). Release changes and upgrade instructions are in the [changelog](CHANGELOG.md).
 
 Copyright 2026 Optelos and Flatlogic. CADground-owned source is licensed under Apache 2.0. The font, model catalog, dependencies and example datasets carry their own terms. [License](LICENSE) · [Copyright and project attribution](NOTICE) · [Third-party notices and scene credits](THIRD_PARTY_NOTICES.md)

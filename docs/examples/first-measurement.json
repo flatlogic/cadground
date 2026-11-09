@@ -1,0 +1,47 @@
+{
+  "source": "Roof inspection by Mario Lyubenov (theFlyingAnt), CC BY 4.0",
+  "units": "meters",
+  "picture": {
+    "file": "../media/measurement-view.png",
+    "width": 1280,
+    "height": 720
+  },
+  "endpoints": [
+    {
+      "pixel": [
+        450,
+        308
+      ],
+      "pointId": 45152,
+      "worldPoint": [
+        -11.874435424804688,
+        -55.91527557373047,
+        5.609631061553955
+      ]
+    },
+    {
+      "pixel": [
+        985,
+        379
+      ],
+      "pointId": 91884,
+      "worldPoint": [
+        6.917835235595703,
+        -55.95820236206055,
+        7.703121185302734
+      ]
+    }
+  ],
+  "firstSegment": {
+    "delta": [
+      18.79227066040039,
+      -0.042926788330078125,
+      2.0934901237487793
+    ],
+    "distance": 18.908568961746823,
+    "horizontalDistance": 18.792319688715963,
+    "verticalDelta": 2.0934901237487793,
+    "azimuthDegrees": -0.13087931554149357,
+    "elevationDegrees": 6.356618913555626
+  }
+}

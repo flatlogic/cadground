@@ -10,6 +10,6 @@ The repository license applies to CADground-owned material; see [NOTICE](NOTICE)
 | Inter variable font | SIL Open Font License. [Copyright and full license](src/design-system/assets/Inter-LICENSE.txt) |
 | Codex model catalog | Derived from OpenAI Codex releases 0.153.4 and 0.162.0, with CADground-specific model configuration. [Provenance and modifications](src/codex/models.README.md) · [Apache 2.0](third-party/openai-codex/LICENSE) · [Upstream NOTICE](third-party/openai-codex/NOTICE) |
 
-The gallery previews depict the corresponding licensed scenes. The roof and room are distributed with their attribution notices. The generated sphere and gabled-building geometry are test fixtures.
+The gallery previews depict the corresponding licensed scenes. The README screenshot, first-measurement video, reference picture and measurement result use the Roof inspection scan and retain its CC BY 4.0 attribution above. The roof and room are distributed with their attribution notices. The generated sphere and gabled-building geometry are test fixtures.
 
 Node packages are acquired during `npm ci` using the versions and integrity hashes in `package-lock.json`. Each package retains its own license. In particular, `replicad-opencascadejs` declares LGPL-2.1-only and includes its license. `web-ifc` supplies the IFC parser and WebAssembly binaries under MPL-2.0. The Claude Agent SDK supplies its own terms in the installed `LICENSE.md`. Optional native reconstruction tools also retain their upstream terms.
