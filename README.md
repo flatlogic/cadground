@@ -8,16 +8,18 @@ Capture the site, open the scan and point your agent at what you need measured o
 
 A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatlogic.com/).
 
-![CADground displaying the included roof scan through the agent's drone camera](docs/media/roof-inspection.png)
+![Chat beside the 3D workspace: the agent flies its virtual drone around the roof and measures the ridge endpoints](docs/media/roof-inspection.png)
+
+**Chat → AI agent → virtual drone → measurements in the 3D scene.** Follow the agent in Drone POV and review its result beside your request.
 
 [Make your first measurement](docs/first-measurement.md) · [Use CADground Cloud](https://cadground.ai/)
 
 <details>
-<summary>Watch a 24-second demonstration: fly around the roof, take a picture and review a measurement</summary>
+<summary>Watch a 40-second demo: Chat drives the virtual drone and measures the roof</summary>
 
-![Recorded CADground inspection and saved measurement report](docs/media/first-measurement.gif)
+![A real Chat request drives the agent's virtual drone, inspection pictures and a roof measurement, with Chat and the 3D workspace visible together](docs/media/first-measurement.gif)
 
-[Download the full-resolution MP4](docs/media/first-measurement.mp4?raw=true). The recording uses the included Roof inspection scan; the walkthrough links the picture, endpoint coordinates and measured result.
+[Download the full-resolution MP4](docs/media/first-measurement.mp4?raw=true). Recorded with built-in Chat and the included Roof inspection scan; waiting periods are shortened. The walkthrough links the inspection picture, endpoint coordinates and measured result.
 
 </details>
 

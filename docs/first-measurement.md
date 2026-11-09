@@ -12,17 +12,21 @@ Keep the browser tab open. Note the `workspace` value in its URL; CADground call
 
 ## 2. Connect an agent
 
-Configure your MCP-capable agent using the [stdio configuration in the README](../README.md#connect-your-ai-agent). The command is `node` and its argument is the absolute path to `scripts/mcp.mjs`. Restart or reconnect the client's MCP server after changing its configuration.
+Open CADground's **Chat** panel with a configured Codex, Claude Code, Kimi Code, OpenCode or Hermes Agent harness. Follow [built-in chat setup](local-development.md#built-in-chat) first. Keep Chat beside the 3D workspace and turn on **Drone POV** to follow the agent's camera. The README recording uses built-in Chat with Codex. The local editor and scans work before any harness login.
+
+For an external MCP-capable agent, use the [stdio configuration in the README](../README.md#connect-your-ai-agent). The command is `node` and its argument is the absolute path to `scripts/mcp.mjs`. Restart or reconnect the client's MCP server after changing its configuration.
 
 The agent should read `AGENTS.md` and the complete CADground skill, call `list_workspaces`, select your project with `select_workspace`, and confirm it with `get_current_workspace`. It should see the roof scene and a connected browser. These calls require no model-provider credentials on the CADground server; your chosen agent handles its own model access.
 
-Alternatively, use CADground's **Chat** panel with a configured Codex, Claude Code, Kimi Code, OpenCode or Hermes Agent harness. Follow [built-in chat setup](local-development.md#built-in-chat) first. The local editor and scans work before any harness login.
-
 ## 3. Ask for a measurement
 
-Give your agent this request, replacing the project ID if necessary:
+Give your agent this request in Chat:
 
-> Read the CADground skill and select my “First roof measurement” project. Fly around the roof and inspect it from a few angles. Take a picture with the point layer visible. Choose two visible source points near opposite ends of the roof ridge and measure their distance using the picture anchors. Show me the picture, identify both endpoints, and report their coordinates, the 3D distance, horizontal distance and height difference in metres. Save a short report and the measurement JSON in this project's outputs/analysis folder. Use the scan's actual points for the measurement.
+> Fly around this roof with your virtual drone, take a picture, and measure between the two visible ends of the ridge. Mark the endpoints and tell me the distance in metres. Keep Drone POV on so I can follow you. Save the picture and measurement report. Keep your replies short and use relative filenames.
+
+After the result, the recording follows up with:
+
+> Show the measured A–B span as a bright visual guide in the 3D workspace too, using those exact endpoints. Keep it separate from the roof scan.
 
 The agent can frame the source using its bounds from `get_scene_state`, then use `move_camera`, `look_at` and `take_picture`. `take_picture` returns a picture ID; `measure` resolves each selected pixel to a source vertex and calculates the distance from those coordinates. The agent should inspect the picture before selecting endpoints. Ask it to show **Drone POV** if you want to follow its camera in the browser.
 
@@ -31,23 +35,23 @@ For example, this is the shape of a measurement call; use the picture ID and pix
 ```json
 {
   "anchors": [
-    { "picture_id": "YOUR_CAPTURE_ID", "pixel": [450, 308] },
-    { "picture_id": "YOUR_CAPTURE_ID", "pixel": [985, 379] }
+    { "picture_id": "YOUR_CAPTURE_ID", "pixel": [334, 412] },
+    { "picture_id": "YOUR_CAPTURE_ID", "pixel": [877, 274] }
   ]
 }
 ```
 
 ## 4. Review and save the result
 
-Our recorded example used those pixels in a 1280 × 720 capture. It resolved points **45152** and **91884** and measured **18.908569 m** between them, with **18.792320 m** horizontal separation and **+2.093490 m** height difference from the first point to the second. This is the distance between the two selected vertices near the ridge ends. Choosing different points or a different camera view produces a different measurement.
+Our recorded example used those pixels in a 1280 × 720 capture. It resolved points **45258** and **91906** and measured **19.608784 m**, displayed in Chat as **19.61 m**, with **19.505425 m** horizontal separation and **+2.010677 m** height difference from A to B. This is the straight-line distance between the two selected scan vertices near the visible ridge ends. Choosing different points or a different camera view produces a different measurement.
 
 The included [reference result](examples/first-measurement.json) contains the exact coordinates and measurement. The [reference picture](media/measurement-view.png) shows the capture used for those pixels. These files let you inspect the example without a model account.
 
-An agent with local filesystem tools can save `first-measurement.md` and `first-measurement.json` under `.local/projects/<project-id>/project/outputs/analysis/` in your clone. Ask it to include the source name, endpoint point IDs, coordinates, units and picture reference. An MCP client without a filesystem tool can return the report and JSON in its response for you to save there.
+The recorded agent saved `ridge-picture.png`, `ridge-marked.svg`, `ridge-report.txt` and `ridge-measurement.json` in the project's `outputs/analysis/` folder. In a normal installation, that is `.local/projects/<project-id>/project/outputs/analysis/` in your clone. Ask for the source name, endpoint point IDs, coordinates, units and picture reference in the report. An MCP client without a filesystem tool can return the report and JSON in its response for you to save there.
 
 In CADground, open **Files**, select **Outputs**, open **analysis**, then select the report. Click **Refresh files** if the agent just created it. The preview shows the result; **Download** saves a copy outside the project. You can also open the files directly on disk.
 
-Measurement reports do not create a CAD model. After a reconstruction or CAD import, the **Geometry tools** export controls can download STEP, STL or CADground JSON. The roof measurement above needs only its picture and report.
+The bright A–B guide marks the measured span as a separate object beside the roof scan. After a reconstruction or CAD import, the **Geometry tools** export controls can download STEP, STL or CADground JSON.
 
 Stop the server with Ctrl+C. Run `npm start` again and choose the saved project from **Your projects** to continue. Keep `.local/projects/` when updating the source.
 
