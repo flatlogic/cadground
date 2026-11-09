@@ -1,6 +1,8 @@
 # CADground
 
-CADground is a 3D workspace for AI agents. A browser displays point clouds, meshes and editable CAD geometry. A local Node.js server keeps your projects on disk and connects your agent to the scene through the Model Context Protocol (MCP).
+CADground is a 3D workspace for AI agents working with real-world scans. A browser displays point clouds, meshes and editable CAD geometry. A local Node.js server keeps your projects on disk and connects your agent to the scene through the Model Context Protocol (MCP).
+
+A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatlogic.com/).
 
 ## Run it locally
 
@@ -54,4 +56,4 @@ For the tower, download `cadground-transmission-tower-22-v1.zip` from the [CADgr
 
 Run `npm test` for the test suite and `npm run build` to type-check and build the frontend. See the [local development guide](docs/local-development.md) for configurable ports, project storage, built-in AI and optional geometry tools. For fixes and suggestions, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-CADground-owned source is licensed under Apache 2.0. The font, model catalog, dependencies and example datasets carry their own terms. [License](LICENSE) · [Third-party notices and scene credits](THIRD_PARTY_NOTICES.md)
+Copyright 2026 Optelos and Flatlogic. CADground-owned source is licensed under Apache 2.0. The font, model catalog, dependencies and example datasets carry their own terms. [License](LICENSE) · [Copyright and project attribution](NOTICE) · [Third-party notices and scene credits](THIRD_PARTY_NOTICES.md)

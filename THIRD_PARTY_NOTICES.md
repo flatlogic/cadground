@@ -1,6 +1,6 @@
 # Third-party notices
 
-The repository license applies to CADground-owned material. Keep the following credits and upstream terms with the corresponding files.
+The repository license applies to CADground-owned material; see [NOTICE](NOTICE) for the project copyright and attribution to Optelos and Flatlogic. Keep the following credits and upstream terms with the corresponding files.
 
 | Material | Source and terms |
 | --- | --- |
