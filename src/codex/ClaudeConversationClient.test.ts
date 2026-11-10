@@ -64,6 +64,11 @@ beforeEach(async () => {
     })();
     return Object.assign(stream, {
       accountInfo: async () => account,
+      supportedModels: async () => [
+        { value: "default", displayName: "Default", supportedEffortLevels: ["low", "medium", "high"] },
+        { value: "claude-custom", displayName: "Custom", supportedEffortLevels: ["low", "medium", "high"] },
+        { value: "claude-other", displayName: "Other", supportedEffortLevels: ["low", "medium", "high"] },
+      ],
       reconnectMcpServer: async () => {},
       mcpServerStatus: async () => [{ name: "cadground", status: mode === "broken-mcp" ? "failed" : "connected" }],
       close: () => { closed(); release(); controller.abort(); },
@@ -126,6 +131,17 @@ describe("Claude native chat", () => {
     await completed();
     expect(received).toEqual([]);
     expect((await service.readThread(thread.id)).turns[0]).toMatchObject({ status: "failed", error: { message: expect.stringContaining("scene tools failed") } });
+  });
+
+  it("returns to the harness default after a manually selected model", async () => {
+    const thread = await service.startThread();
+    await service.startTurn(thread.id, "Manual", [], undefined, { model: "claude-other", effort: "high" });
+    await completed();
+    events = [];
+    await service.startTurn(thread.id, "Automatic", [], undefined, { modelMode: "auto" });
+    await completed();
+    expect(vi.mocked(query).mock.calls.at(-1)![0].options).toMatchObject({ model: "default" });
+    expect(vi.mocked(query).mock.calls.at(-1)![0].options?.effort).toBeUndefined();
   });
 
   it("stops before a pending query can send its prompt", async () => {

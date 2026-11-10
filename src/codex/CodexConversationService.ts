@@ -7,7 +7,7 @@ import { CodexAppServerClient } from "./CodexAppServerClient";
 import { ClaudeConversationClient } from "./ClaudeConversationClient";
 import { AcpConversationClient } from "./AcpConversationClient";
 import { localChatLaunch } from "./localChatConfig";
-import type { ChatProvider, ChatSettings, ChatModelOptions } from "./chatProviders";
+import { modelUnavailable, type ChatProvider, type ChatSettings, type ChatModelOptions } from "./chatProviders";
 import type {
   CodexRequestId,
   CodexStreamEvent,
@@ -108,6 +108,10 @@ export class CodexConversationService {
   private readonly provider: ChatProvider;
   private readonly client: CodexAppServerClient | ClaudeConversationClient | AcpConversationClient;
   private readonly threadSettings = new Map<string, ChatSettings>();
+  private readonly unavailableModels = new Set<string>();
+  private readonly stopAutomaticTurns = new Map<string, () => void>();
+  private modelAccount?: string;
+  private readonly local = process.env.CADGROUND_LOCAL_MODE === "1";
   private readonly subscribers = new Set<
     (event: CodexStreamEvent) => void
   >();
@@ -173,16 +177,58 @@ export class CodexConversationService {
     if (this.client instanceof AcpConversationClient || this.client instanceof ClaudeConversationClient) {
       return this.client.modelOptions(threadId);
     }
-    const [catalog, defaults] = await Promise.all([
-      this.client.request<{ data: Array<{ model: string; displayName: string; supportedReasoningEfforts: Array<{ reasoningEffort: string }> }> }>("model/list", {}),
+    type Model = { model: string; displayName: string; isDefault: boolean; defaultReasoningEffort: string;
+      supportedReasoningEfforts: Array<{ reasoningEffort: string }> };
+    const [catalog, defaults, account] = await Promise.all([
+      this.client.request<{ data: Model[]; nextCursor?: string | null }>("model/list", { includeHidden: false, limit: 100 }),
       this.client.request<{ config: { model?: string; model_reasoning_effort?: string } }>("config/read", { cwd: this.cwd, includeLayers: false }),
+      this.client.request<{ account: unknown }>("account/read", { refreshToken: false }),
     ]);
+    const accountKey = JSON.stringify(account.account);
+    if (this.modelAccount !== accountKey) {
+      this.unavailableModels.clear();
+      this.modelAccount = accountKey;
+    }
+    let cursor = catalog.nextCursor;
+    while (cursor) {
+      const page = await this.client.request<{ data: Model[]; nextCursor?: string | null }>("model/list", { includeHidden: false, limit: 100, cursor });
+      catalog.data.push(...page.data);
+      cursor = page.nextCursor;
+    }
+    const available = catalog.data.filter(item => !this.unavailableModels.has(item.model));
+    const configured = this.model ?? defaults.config.model;
+    const recommended = available.find(item => item.model === configured) ?? available.find(item => item.isDefault) ?? available[0];
     const settings = threadId ? this.threadSettings.get(threadId) : undefined;
-    const model = settings?.model ?? this.model ?? defaults.config.model;
-    const models = catalog.data.map(item => ({ value: item.model, name: item.displayName,
-      efforts: item.supportedReasoningEfforts.map(effort => effort.reasoningEffort) }));
-    return { model, effort: settings?.effort ?? this.reasoningEffort ?? defaults.config.model_reasoning_effort,
-      models, efforts: models.find(item => item.value === model)?.efforts ?? [] };
+    const selected = available.find(item => item.model === settings?.model) ?? recommended;
+    const configuredEffort = this.reasoningEffort ?? defaults.config.model_reasoning_effort;
+    const models = available.map(item => {
+      const efforts = item.supportedReasoningEfforts.map(effort => effort.reasoningEffort);
+      return { value: item.model, name: item.displayName, efforts,
+        defaultEffort: configuredEffort && efforts.includes(configuredEffort) ? configuredEffort : item.defaultReasoningEffort };
+    });
+    const efforts = models.find(item => item.value === selected?.model)?.efforts ?? [];
+    const effort = settings?.effort ?? this.reasoningEffort ?? defaults.config.model_reasoning_effort;
+    return { model: selected?.model, defaultModel: recommended?.model,
+      effort: effort && efforts.includes(effort) ? effort : selected?.defaultReasoningEffort,
+      models, efforts, warning: configured && !available.some(item => item.model === configured)
+        ? `Configured model ${configured} is unavailable. Automatic uses ${recommended?.displayName ?? "the harness default"}.` : undefined };
+  }
+
+  private async resolveSettings(settings: ChatSettings, threadId?: string): Promise<ChatSettings> {
+    if (!this.local) return settings;
+    if (settings.modelMode === "custom" && settings.model) return settings;
+    const options = await this.modelOptions(threadId);
+    const automatic = settings.modelMode === "auto" || !settings.model;
+    const model = automatic ? options.defaultModel : settings.model;
+    const entry = options.models.find(item => item.value === model);
+    if (!automatic && !entry) {
+      throw new Error(`Model ${model} is unavailable for ${this.provider}. Choose Automatic or select a model from the list.`);
+    }
+    if (this.provider === "codex" && !entry) {
+      throw new Error("Codex returned no available models. Check your Codex login and try again.");
+    }
+    return { model, modelMode: automatic ? "auto" : undefined,
+      effort: settings.effort && (entry?.efforts ?? options.efforts).includes(settings.effort) ? settings.effort : entry?.defaultEffort };
   }
 
   subscribe(listener: (event: CodexStreamEvent) => void): () => void {
@@ -234,9 +280,12 @@ export class CodexConversationService {
 
   async startThread(settings: ChatSettings = {}): Promise<CodexThread> {
     this.assertBrowserReady();
+    const generation = this.taskGeneration;
     this.pendingStarts++;
     try {
-      return await this.startThreadNow(settings);
+      const resolved = await this.resolveSettings(settings);
+      if (generation !== this.taskGeneration) throw new Error("The AI task stopped while loading model settings.");
+      return await this.startThreadNow(resolved);
     } finally {
       this.pendingStarts--;
     }
@@ -287,7 +336,7 @@ export class CodexConversationService {
     }
   }
 
-  private async resumeThread(threadId: string): Promise<void> {
+  private async resumeThread(threadId: string, settings: ChatSettings): Promise<void> {
     const generation = this.taskGeneration;
     if (this.resumedThreads.has(threadId)) {
       return;
@@ -296,8 +345,8 @@ export class CodexConversationService {
       "thread/resume",
       {
         threadId,
-        model: this.model,
-        effort: this.reasoningEffort,
+        model: settings.model ?? this.model,
+        effort: settings.effort ?? this.reasoningEffort,
         cwd: this.cwd,
         approvalPolicy: "on-request",
         sandbox: "danger-full-access",
@@ -340,6 +389,7 @@ export class CodexConversationService {
     settings: ChatSettings = {},
   ): Promise<CodexTurn> {
     this.assertBrowserReady();
+    const generation = this.taskGeneration;
     if (this.stoppingThreads.has(threadId)) {
       throw new Error("This conversation is still stopping its running commands. Wait before sending another message.");
     }
@@ -349,17 +399,99 @@ export class CodexConversationService {
     this.startingThreads.add(threadId);
     this.pendingStarts++;
     try {
-      return await this.startTurnNow(threadId, message, imagePaths, beforeDispatch, settings);
+      const resolved = await this.resolveSettings(settings, threadId);
+      if (generation !== this.taskGeneration) throw new Error("The AI task stopped while loading model settings.");
+      if (this.local && this.provider === "codex" && resolved.modelMode === "auto") {
+        return await this.startAutomaticTurn(threadId, message, imagePaths, beforeDispatch, resolved);
+      }
+      return await this.startTurnNow(threadId, message, imagePaths, beforeDispatch, resolved);
     } finally {
       this.pendingStarts--;
       this.startingThreads.delete(threadId);
+      this.stopAutomaticTurns.delete(threadId);
     }
+  }
+
+  private async startAutomaticTurn(threadId: string, message: string | undefined, imagePaths: string[],
+    beforeDispatch: ((threadId: string, input: CodexTurnInput[]) => void) | undefined, settings: ChatSettings): Promise<CodexTurn> {
+    const generation = this.taskGeneration;
+    let cancelled = false;
+    let finishCurrent: (() => void) | undefined;
+    this.stopAutomaticTurns.set(threadId, () => { cancelled = true; finishCurrent?.(); });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (cancelled || generation !== this.taskGeneration) throw new Error("The AI task stopped before its model retry.");
+      let turnId: string | undefined;
+      let dispatched = false;
+      let didWork = false;
+      const buffered: CodexStreamEvent[] = [];
+      let finish!: (turn?: CodexTurn) => void;
+      const firstResponse = new Promise<CodexTurn | undefined>(resolve => { finish = resolve; });
+      finishCurrent = () => finish();
+      const observe = (event: CodexStreamEvent): void => {
+        if (dispatched && event.kind === "status" && (event.status === "error" || event.status === "stopped")) {
+          finish();
+          return;
+        }
+        if (event.kind === "status" || event.params.threadId !== threadId) return;
+        if (!turnId) { buffered.push(event); return; }
+        if (event.kind === "request") { didWork = true; finish(); return; }
+        const turn = event.params.turn as CodexTurn | undefined;
+        if ((event.params.turnId ?? turn?.id) !== turnId) return;
+        if (event.method === "turn/completed") { finish(turn); return; }
+        const item = event.params.item as { type: string; text?: string } | undefined;
+        // The first model output or tool request ends automatic retry eligibility.
+        if ((item && item.type !== "userMessage") ||
+            (typeof event.params.delta === "string" && event.params.delta.length > 0)) {
+          didWork = true;
+          finish();
+        }
+      };
+      // Subscribe before dispatch: a rejected first turn can finish before its RPC response.
+      const unsubscribe = this.subscribe(observe);
+      let turn: CodexTurn | undefined;
+      let failure: unknown;
+      try {
+        if (attempt === 0) {
+          this.publish({ kind: "notification", method: "cadground/modelSelected", params: { threadId, model: settings.model, message: "" } });
+        }
+        dispatched = true;
+        turn = await this.startTurnNow(threadId, message, imagePaths, beforeDispatch, settings);
+        turnId = turn.id;
+        for (const event of buffered) observe(event);
+        if (turn.status !== "inProgress") finish(turn);
+        const observed = await firstResponse;
+        const latest = this.completedTurns.get(threadId);
+        const completed = observed ?? (latest?.id === turn.id ? latest : undefined);
+        if (cancelled || generation !== this.taskGeneration) throw new Error("The AI task stopped before its first response.");
+        if (completed) turn = { ...turn, ...completed, items: completed.items.length ? completed.items : turn.items };
+        if (turn.status !== "failed" || !modelUnavailable(turn.error) || didWork ||
+            turn.items.some(item => item.type !== "userMessage")) return turn;
+        failure = turn.error;
+      } catch (error) {
+        if (!modelUnavailable(error) || didWork) throw error;
+        failure = error;
+      } finally {
+        unsubscribe();
+      }
+      // The same message is retried only for an explicit model rejection before any work.
+      this.unavailableModels.add(settings.model!);
+      if (attempt > 0 || cancelled || generation !== this.taskGeneration || this.stoppingThreads.has(threadId)) {
+        if (turn) return turn;
+        throw failure;
+      }
+      const previousModel = settings.model;
+      settings = await this.resolveSettings({ modelMode: "auto" }, threadId);
+      if (cancelled || generation !== this.taskGeneration) throw new Error("The AI task stopped before its model retry.");
+      this.publish({ kind: "notification", method: "cadground/modelSelected", params: { threadId, model: settings.model,
+        message: `${previousModel} is unavailable for this login. Retrying with ${settings.model}.` } });
+    }
+    throw new Error("Automatic model selection did not start a turn.");
   }
 
   private async startTurnNow(threadId: string, message: string | undefined, imagePaths: string[],
     beforeDispatch?: (threadId: string, input: CodexTurnInput[]) => void, settings: ChatSettings = {}): Promise<CodexTurn> {
     const generation = this.taskGeneration;
-    await this.resumeThread(threadId);
+    await this.resumeThread(threadId, settings);
     if (generation !== this.taskGeneration) throw new Error("The Pro AI task changed before its next turn could start.");
     const input: CodexTurnInput[] = [];
     if (message) {
@@ -392,6 +524,7 @@ export class CodexConversationService {
       approvalPolicy: "on-request",
       model: settings.model ?? this.model,
       effort: settings.effort ?? this.reasoningEffort,
+      ...(this.provider !== "codex" ? { modelMode: settings.modelMode } : {}),
     });
     this.threadSettings.set(threadId, settings);
     this.newThreads.delete(threadId);
@@ -516,6 +649,7 @@ export class CodexConversationService {
     if (this.stoppingThreads.has(threadId)) {
       throw new Error("This conversation is already stopping its running commands.");
     }
+    this.stopAutomaticTurns.get(threadId)?.();
     this.stoppingThreads.add(threadId);
     let markCompleted!: () => void;
     const completed = new Promise<void>((resolve) => { markCompleted = resolve; });

@@ -62,10 +62,12 @@ describe("native ACP chat", () => {
     expect(saved.thread.turns[0]).toMatchObject({ status: "failed", error: { message: expect.stringContaining("Unknown model: gpt-6-astra") } });
     expect(saved.thread.turns[0]!.items[0]).toMatchObject({ type: "userMessage", content: [{ type: "text", text: "Inspect" }] });
     events = [];
-    await send(thread.id);
+    await client.request("turn/start", { threadId: thread.id, modelMode: "auto",
+      input: [{ type: "text", text: "Inspect", text_elements: [] }] });
     await completed();
     saved = await client.request<{ thread: CodexThread }>("thread/read", { threadId: thread.id });
     expect(saved.thread.turns.map(turn => turn.status)).toEqual(["failed", "completed"]);
+    expect(saved.thread.settings).toMatchObject({ model: "local-qwen", modelMode: "auto" });
   });
 
   it("relays single-action permission and cancels while approval is pending", async () => {

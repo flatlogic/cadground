@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 — 2026-11-10
+
+- Start local chat with Automatic model selection and a proper dropdown populated by the selected harness. Replace unavailable saved selections and keep custom model IDs as an advanced option.
+- Select Codex's available configured/recommended default instead of sending an unsupported name from local configuration. Retry one model-access rejection before the agent produces output or uses a tool, and show the replacement model.
+- Preserve manual choices and provider errors; never retry authentication failures, network failures or work that has already started.
+- Add regression coverage for stale defaults, paginated model lists, early provider failures, retry limits and switching back to Automatic.
+
+Source users can pull and restart. Package users can install `cadground-0.2.1.tgz` over the previous version. Existing projects are preserved.
+
 ## 0.2.0 — release preparation
 
 - Add README badges for licensing, releases, automated checks, Node.js, MCP and the agent skill.

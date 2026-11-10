@@ -8,6 +8,10 @@ Start the editor with `npm start`. Its UI listens on 127.0.0.1:5173 and its Node
 
 Codex and Claude Code install with the npm dependencies. Use their native provider configuration. For interactive login, run `npm run local:login` for Codex or `npm run local:login -- --provider claude` for Claude. Opening a project leaves chat closed. Open the Chat panel to start the selected harness.
 
+Leave **Model → Automatic (recommended)** selected to start chatting. CADground reads the harness's model list and uses an available configured or recommended default. Old saved selections that are no longer listed return to Automatic. The dropdown shows discovered models; **Advanced: custom model…** is available for a deployment ID that the harness does not list. Thinking effort follows the selected model's supported options.
+
+If Codex rejects an automatically chosen model before producing output or using tools, CADground refreshes the list and retries once with another listed model in the same account. The chat shows the replacement model. Explicit model choices, authentication/network failures and tasks that have already started work are not retried automatically. Provider errors remain available in Details.
+
 Kimi Code, OpenCode and Hermes Agent are optional installations. Install the CLI you use in the same OS environment as the Node server, configure its model provider and verify the CLI works. Their adapters launch `kimi acp`, `opencode acp` and `hermes acp`. Use the local chat selector or set defaults in `.local/chat.json`:
 
 ```json

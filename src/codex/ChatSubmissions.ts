@@ -63,7 +63,11 @@ export class ChatSubmissions {
     readThread: (id: string) => Promise<CodexThread>,
     send: (beforeDispatch: (threadId: string, input: CodexTurnInput[]) => void) => Promise<Reply>, settings: ChatSettings = {}): Promise<Reply> {
     const parts: unknown[] = [target, message, images];
-    if (settings.model || settings.effort) parts.push([settings.model, settings.effort]);
+    if (settings.model || settings.effort || settings.modelMode) {
+      const selection = [settings.model, settings.effort];
+      if (settings.modelMode) selection.push(settings.modelMode);
+      parts.push(selection);
+    }
     const signature = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     const pending = this.pending.get(id);
     let saved = this.records.get(id);

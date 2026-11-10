@@ -107,7 +107,7 @@ const coordinates: CoordinateConvention = {
 const cadgroundSkill = await readCadgroundSkill();
 const mcp = new McpServer({
   name: "cadground",
-  version: "0.2.0",
+  version: "0.2.1",
 }, {
   instructions: cadgroundInstructions(cadgroundSkill, "Use the CADground tools bound to this workspace and scene. Apply the skill's guidance relevant to the user's request; reading the skill does not require performing a reconstruction."),
 });

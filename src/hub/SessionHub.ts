@@ -5281,9 +5281,15 @@ export class SessionHub {
         filePaths?: unknown;
         taskViewpoint?: unknown;
         model?: unknown;
+        modelMode?: unknown;
         effort?: unknown;
       }>(request, {});
       const settings: ChatSettings = {};
+      if (body.modelMode !== undefined) {
+        if (process.env.CADGROUND_LOCAL_MODE !== "1") throw new Error("Chat settings may only be selected in local mode.");
+        if (body.modelMode !== "auto" && body.modelMode !== "custom") throw new WorkspaceFileError(400, "Invalid model selection mode.");
+        settings.modelMode = body.modelMode;
+      }
       for (const key of ["model", "effort"] as const) {
         if (body[key] === undefined) continue;
         if (process.env.CADGROUND_LOCAL_MODE !== "1") throw new Error("Chat settings may only be selected in local mode.");
@@ -5292,6 +5298,7 @@ export class SessionHub {
         }
         settings[key] = body[key].trim();
       }
+      if (settings.modelMode === "custom" && !settings.model) throw new WorkspaceFileError(400, "Enter a custom model ID.");
       const requestId = request.headers["idempotency-key"] ?? randomUUID();
       if (typeof requestId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(requestId)) {
         throw new WorkspaceFileError(400, "Invalid chat request ID.");

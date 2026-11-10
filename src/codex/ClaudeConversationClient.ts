@@ -97,7 +97,7 @@ export class ClaudeConversationClient {
         this.save();
         result = {};
         break;
-      case "turn/start": result = { turn: this.startTurn(params.threadId, params.input, { model: params.model, effort: params.effort }) }; break;
+      case "turn/start": result = { turn: this.startTurn(params.threadId, params.input, { model: params.model, effort: params.effort, modelMode: params.modelMode }) }; break;
       case "turn/interrupt":
         await this.interrupt(params.threadId, params.turnId);
         result = {};
@@ -127,7 +127,7 @@ export class ClaudeConversationClient {
   private startTurn(threadId: string, input: CodexTurnInput[], settings: ChatSettings): CodexTurn {
     if (this.active.has(threadId)) throw new Error("This Claude conversation already has an active task.");
     const entry = this.thread(threadId);
-    entry.thread.settings = { model: settings.model ?? entry.thread.settings?.model ?? this.options.defaults?.model ?? this.options.env.CADGROUND_CLAUDE_MODEL,
+    entry.thread.settings = settings.modelMode === "auto" ? { ...settings } : { model: settings.model ?? entry.thread.settings?.model ?? this.options.defaults?.model ?? this.options.env.CADGROUND_CLAUDE_MODEL,
       effort: settings.effort ?? entry.thread.settings?.effort ?? this.options.defaults?.effort };
     const turn: CodexTurn = { id: randomUUID(), items: [{ type: "userMessage", id: randomUUID(), content: input }],
       status: "inProgress", error: null, startedAt: Date.now() / 1000, completedAt: null, durationMs: null };
@@ -353,10 +353,17 @@ export class ClaudeConversationClient {
     const gate = new Promise<void>(resolve => { release = resolve; });
     const session = query({ prompt: (async function* () { await gate; })(), options: claudeOptions(this.options.env, this.options.cwd) });
     try {
-      const models = (await session.supportedModels()).map(model => ({ value: model.value, name: model.displayName, efforts: model.supportedEffortLevels ?? [] }));
+      const configuredEffort = this.options.defaults?.effort;
+      const models = (await session.supportedModels()).map(model => {
+        const efforts = model.supportedEffortLevels ?? [];
+        return { value: model.value, name: model.displayName, efforts,
+          defaultEffort: configuredEffort && efforts.some(effort => effort === configuredEffort) ? configuredEffort : undefined };
+      });
       const saved = threadId ? this.thread(threadId).thread.settings : undefined;
       const model = saved?.model ?? this.options.defaults?.model ?? this.options.env.CADGROUND_CLAUDE_MODEL;
-      return { model, effort: saved?.effort ?? this.options.defaults?.effort, models, efforts: models.find(item => item.value === model)?.efforts ?? [] };
+      const configured = this.options.defaults?.model ?? this.options.env.CADGROUND_CLAUDE_MODEL;
+      const defaultModel = models.find(item => item.value === configured)?.value ?? models.find(item => item.value === "default")?.value;
+      return { model, defaultModel, effort: saved?.effort ?? this.options.defaults?.effort, models, efforts: models.find(item => item.value === model)?.efforts ?? [] };
     } finally {
       release();
       session.close();

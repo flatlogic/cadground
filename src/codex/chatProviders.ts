@@ -15,10 +15,18 @@ export function isChatProvider(value: string): value is ChatProvider {
 
 export interface ChatSettings {
   model?: string;
+  modelMode?: "auto" | "custom";
   effort?: string;
 }
 
 export interface ChatModelOptions extends ChatSettings {
-  models: Array<{ value: string; name: string; efforts?: string[] }>;
+  defaultModel?: string;
+  warning?: string;
+  models: Array<{ value: string; name: string; efforts?: string[]; defaultEffort?: string }>;
   efforts: string[];
+}
+
+export function modelUnavailable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
+  return /model_not_found|unsupported_model|unknown model|model[^\n]{0,180}(?:not supported|not available|not found|does not exist|do not have access)/i.test(message ?? "");
 }

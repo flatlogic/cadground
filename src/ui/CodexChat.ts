@@ -4,7 +4,7 @@ import { MAX_POINT_CLOUD_UPLOAD_BYTES } from "../conversion/types";
 import { allowanceFailure } from "../codex/allowanceFailure";
 import { applyUploadAccept, loadUploadPolicy } from "./uploadPolicy";
 import { appendChatFileReferences } from "../chatAttachments";
-import { chatProviders, isChatProvider, type ChatProvider, type ChatSettings, type ChatModelOptions } from "../codex/chatProviders";
+import { chatProviders, isChatProvider, modelUnavailable, type ChatProvider, type ChatSettings, type ChatModelOptions } from "../codex/chatProviders";
 import { MathUtils } from "three";
 import type { TaskViewpoint } from "../core/types";
 import type {
@@ -155,11 +155,13 @@ export class CodexChat {
   private chatImages: ChatImageAttachment[] = [];
   private uploadingPointCloud = false;
   private startingTurn = false;
+  private pendingThreadEvents?: CodexStreamEvent[];
   private stoppingTurn?: { threadId: string; turnId: string; requestPending: boolean };
   private disposed = false;
   private provider: ChatProvider = this.initialProvider();
   private modelOptions?: ChatModelOptions;
   private modelLoadId = 0;
+  private readonly modelSelections = new Map<string, { model: string; message?: string }>();
   private voice?: VoiceRecording;
   private readonly stopVoiceOnPageHide = () => this.cancelVoice();
 
@@ -250,8 +252,11 @@ export class CodexChat {
               ${Object.entries(chatProviders).map(([value, name]) => `<option value="${value}" ${this.provider === value ? "selected" : ""}>${name}</option>`).join("")}
             </select>
             <label for="codex-chat-model">Model</label>
-            <input id="codex-chat-model" aria-label="Model" list="codex-chat-models" placeholder="Harness default" autocomplete="off" />
-            <datalist id="codex-chat-models"></datalist>
+            <select id="codex-chat-model" aria-label="Model"><option value="">Automatic (recommended)</option></select>
+            <div id="codex-chat-custom-model-settings" hidden>
+              <label for="codex-chat-custom-model">Custom model ID (advanced)</label>
+              <input id="codex-chat-custom-model" aria-label="Custom model ID" autocomplete="off" />
+            </div>
             <label id="codex-chat-effort-label" for="codex-chat-effort" hidden>Thinking effort</label>
             <select id="codex-chat-effort" aria-label="Thinking effort" hidden></select>
             <small id="codex-chat-model-status" role="status"></small>
@@ -344,10 +349,13 @@ export class CodexChat {
       this.connectEvents();
       void this.loadThreads();
     });
-    this.shell.querySelector<HTMLInputElement>("#codex-chat-model")?.addEventListener("change", () => {
+    this.shell.querySelector<HTMLSelectElement>("#codex-chat-model")?.addEventListener("change", () => {
+      this.element("#codex-chat-custom-model-settings").hidden = this.element<HTMLSelectElement>("#codex-chat-model").value !== "__custom__";
       this.renderEfforts();
       this.saveSettings();
+      this.renderModelStatus();
     });
+    this.shell.querySelector<HTMLInputElement>("#codex-chat-custom-model")?.addEventListener("change", () => this.saveSettings());
     this.shell.querySelector<HTMLSelectElement>("#codex-chat-effort")?.addEventListener("change", () => this.saveSettings());
     this.launcher.addEventListener("click", () => {
       if (this.shell.hidden) {
@@ -553,6 +561,13 @@ export class CodexChat {
     }
 
     const threadId = this.eventThreadId(event.params);
+    if (event.method === "cadground/modelSelected" && threadId && typeof event.params.model === "string") {
+      const previous = this.modelSelections.get(threadId);
+      this.modelSelections.set(threadId, { model: event.params.model,
+        message: typeof event.params.message === "string" ? event.params.message || undefined : previous?.message });
+      if (threadId === this.activeThreadId) this.showModelSelection(threadId);
+      return;
+    }
     if (
       event.method === "thread/started" ||
       event.method === "thread/status/changed" ||
@@ -581,6 +596,7 @@ export class CodexChat {
       if (turn) this.turnUpdates.set(turn.id, { revision: ++this.streamRevision, turn });
     }
     if (!threadId || threadId !== this.activeThreadId) {
+      if (threadId && !this.activeThreadId && this.pendingThreadEvents) this.pendingThreadEvents.push(event);
       return;
     }
 
@@ -932,9 +948,12 @@ export class CodexChat {
 
   private selectedSettings(): ChatSettings {
     if (import.meta.env.CADGROUND_LOCAL_MODE !== "1") return {};
-    const model = this.element<HTMLInputElement>("#codex-chat-model").value.trim();
+    const selected = this.element<HTMLSelectElement>("#codex-chat-model").value;
+    const custom = selected === "__custom__";
+    const model = custom ? this.element<HTMLInputElement>("#codex-chat-custom-model").value.trim() : selected;
     const effort = this.element<HTMLSelectElement>("#codex-chat-effort");
-    return { ...(model ? { model } : {}), ...(!effort.hidden && effort.value ? { effort: effort.value } : {}) };
+    return { ...(model ? { model } : {}), ...(custom ? { modelMode: "custom" as const } : !model ? { modelMode: "auto" as const } : {}),
+      ...(!effort.hidden && effort.value ? { effort: effort.value } : {}) };
   }
 
   private saveSettings(): void {
@@ -950,8 +969,8 @@ export class CodexChat {
     const saved = window.localStorage.getItem(key);
     const settings = saved ? JSON.parse(saved) as ChatSettings : {};
     this.modelOptions = undefined;
-    this.element<HTMLInputElement>("#codex-chat-model").value = settings.model ?? "";
-    this.element("#codex-chat-models").replaceChildren();
+    this.element<HTMLSelectElement>("#codex-chat-model").replaceChildren(new Option("Automatic (recommended)", ""));
+    this.element("#codex-chat-custom-model-settings").hidden = true;
     this.renderEfforts();
     this.setText("#codex-chat-model-status", "Loading harness settings…");
     try {
@@ -960,25 +979,44 @@ export class CodexChat {
       this.modelOptions = options;
       const latest = window.localStorage.getItem(key);
       const preference = latest ? JSON.parse(latest) as ChatSettings : settings;
-      this.element<HTMLInputElement>("#codex-chat-model").value = preference.model ?? options.model ?? "";
-      const list = this.element("#codex-chat-models");
-      for (const model of options.models) {
-        const option = document.createElement("option");
-        option.value = model.value;
-        option.label = model.name;
-        list.append(option);
-      }
-      this.renderEfforts(preference.effort ?? options.effort);
-      this.setText("#codex-chat-model-status", "");
+      const select = this.element<HTMLSelectElement>("#codex-chat-model");
+      select.replaceChildren(new Option("Automatic (recommended)", ""),
+        ...options.models.map(model => new Option(model.name, model.value)), new Option("Advanced: custom model…", "__custom__"));
+      const custom = preference.modelMode === "custom";
+      const available = options.models.some(model => model.value === preference.model);
+      const stale = preference.modelMode !== "auto" && preference.model && !custom && !available;
+      select.value = custom ? "__custom__" : preference.modelMode !== "auto" && available ? preference.model! : "";
+      this.element<HTMLInputElement>("#codex-chat-custom-model").value = custom ? preference.model ?? "" : "";
+      this.element("#codex-chat-custom-model-settings").hidden = !custom;
+      this.renderEfforts(stale ? "" : preference.effort);
+      this.saveSettings();
+      this.renderModelStatus(stale ? `Saved model ${preference.model} is unavailable. Switched to Automatic.` : options.warning);
     } catch (error) {
       if (current()) this.setText("#codex-chat-model-status", this.errorMessage(error));
     }
   }
 
+  private renderModelStatus(message?: string): void {
+    const settings = this.selectedSettings();
+    const model = settings.modelMode === "auto" ? this.modelOptions?.defaultModel : settings.model;
+    const name = this.modelOptions?.models.find(item => item.value === model)?.name ?? model;
+    this.setText("#codex-chat-model-status", message ?? (settings.modelMode === "auto"
+      ? name ? `Automatic uses ${name}.` : "Automatic uses the harness default." : ""));
+  }
+
+  private showModelSelection(threadId: string): void {
+    if (import.meta.env.CADGROUND_LOCAL_MODE !== "1" || this.selectedSettings().modelMode !== "auto") return;
+    const selected = this.modelSelections.get(threadId);
+    if (!selected) return;
+    if (this.modelOptions) this.modelOptions.defaultModel = selected.model;
+    this.renderModelStatus(selected.message);
+  }
+
   private renderEfforts(selected = ""): void {
-    const input = this.shell.querySelector<HTMLInputElement>("#codex-chat-model");
+    const input = this.shell.querySelector<HTMLSelectElement>("#codex-chat-model");
     if (!input) return;
-    const efforts = this.modelOptions?.models.find(model => model.value === input.value)?.efforts ?? this.modelOptions?.efforts ?? [];
+    const model = input.value || this.modelOptions?.defaultModel;
+    const efforts = this.modelOptions?.models.find(item => item.value === model)?.efforts ?? (input.value ? [] : this.modelOptions?.efforts) ?? [];
     const select = this.element<HTMLSelectElement>("#codex-chat-effort");
     select.replaceChildren(new Option("Harness default", ""), ...efforts.map(value => new Option(value, value)));
     select.value = efforts.includes(selected) ? selected : "";
@@ -1266,6 +1304,7 @@ export class CodexChat {
       const scope = new URL(this.apiUrl(endpoint));
       scope.searchParams.delete("editorSession");
       const key = "cadground.pendingChat:" + JSON.stringify([scope.href, taskViewpoint?.sceneKey]);
+      if (import.meta.env.CADGROUND_LOCAL_MODE === "1" && !this.modelOptions) await this.loadModelOptions();
       const settings = this.selectedSettings();
       this.saveSettings();
       const signature = JSON.stringify([message, imagePaths, filePaths, settings]);
@@ -1276,6 +1315,7 @@ export class CodexChat {
       const payload = JSON.stringify({ message, imagePaths, ...(filePaths.length ? { filePaths } : {}), taskViewpoint, ...settings });
       const headers = { "Content-Type": "application/json", "Idempotency-Key": requestId };
       if (!threadId) {
+        this.pendingThreadEvents = [];
         const body = await this.fetchJson<StartThreadResponse>(
           "/codex/threads",
           {
@@ -1285,11 +1325,17 @@ export class CodexChat {
           },
         );
         this.activeThreadId = body.thread.id;
+        this.showModelSelection(body.thread.id);
         this.saveSettings();
         this.renderedThreadId = body.thread.id;
         if (body.turn) {
           this.applyTurnResponse(body.turn, requestRevision);
+          if (body.turn.status === "failed" && !input.value.trim()) input.value = message;
         }
+        const pending = this.pendingThreadEvents;
+        this.pendingThreadEvents = undefined;
+        for (const event of pending) this.handleEvent(event);
+        this.renderRequests();
         this.setText("#codex-chat-title", this.threadTitle(body.thread));
         this.element("#codex-chat-archive").hidden = false;
       } else {
@@ -1302,6 +1348,7 @@ export class CodexChat {
           },
         );
         this.applyTurnResponse(body.turn, requestRevision);
+        if (body.turn.status === "failed" && !input.value.trim()) input.value = message;
       }
       sessionStorage.removeItem(key);
       this.clearChatImages();
@@ -1315,6 +1362,7 @@ export class CodexChat {
       this.appendSystemMessage(this.errorMessage(error), true);
       this.renderRunningState();
     } finally {
+      this.pendingThreadEvents = undefined;
       this.setComposerBusy(false);
       input.focus();
     }
@@ -1555,9 +1603,12 @@ export class CodexChat {
     }
     const section = this.turnElement(turn.id);
     section.dataset.codexTurnStatus = turn.status;
-    const failure = this.recordValue<{ message?: string }>(turn.error)?.message;
+    const failure = modelUnavailable(turn.error)
+      ? "This model is unavailable with your current login. Choose Automatic or another listed model. The provider's error is available in Details."
+      : this.recordValue<{ message?: string }>(turn.error)?.message;
     section.dataset.codexFailureMessage = import.meta.env.CADGROUND_LOCAL_MODE === "1" ? failure ?? "" : "";
-    if (scroll && turn.status === "failed" && import.meta.env.CADGROUND_LOCAL_MODE === "1" && !this.input().value.trim()) {
+    if (scroll && turn.status === "failed" && import.meta.env.CADGROUND_LOCAL_MODE === "1" && !this.input().value.trim() &&
+        !(this.startingTurn && this.selectedSettings().modelMode === "auto" && modelUnavailable(turn.error))) {
       const message = turn.items.find(item => item.type === "userMessage");
       if (message) this.input().value = this.userInputText(message.content);
     }
@@ -2412,6 +2463,7 @@ export class CodexChat {
   }
 
   private eventMessage(params: Record<string, unknown>): string {
+    if (modelUnavailable(params.error ?? params)) return "The selected model is unavailable with your current login.";
     if (typeof params.message === "string") {
       return params.message;
     }

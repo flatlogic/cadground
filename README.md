@@ -64,10 +64,10 @@ Follow the [first-measurement walkthrough](docs/first-measurement.md) for a comp
 
 ### Install the application package
 
-For internal testing, download the `npm-package` artifact from a successful [package check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml), unzip it, and install its tarball:
+For internal testing, download `cadground-0.2.1.tgz` from [GitHub releases](https://github.com/flatlogic/cadground/releases), then install it:
 
 ```sh
-npm install --global /path/to/cadground-0.2.0.tgz
+npm install --global /path/to/cadground-0.2.1.tgz
 cadground
 ```
 

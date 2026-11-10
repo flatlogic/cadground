@@ -23,6 +23,7 @@ interface SavedThread {
   thread: CodexThread;
   sessionId?: string;
   configOptions?: acp.SessionConfigOption[];
+  defaultSettings?: ChatSettings;
   archived?: boolean;
 }
 
@@ -182,6 +183,11 @@ export class AcpConversationClient {
       entry.sessionId = response.sessionId;
       entry.configOptions = response.configOptions ?? [];
     }
+    if (!entry.defaultSettings) {
+      const model = entry.configOptions.find(option => option.category === "model")?.currentValue;
+      const effort = entry.configOptions.find(option => option.category === "thought_level")?.currentValue;
+      entry.defaultSettings = { model: typeof model === "string" ? model : undefined, effort: typeof effort === "string" ? effort : undefined };
+    }
     this.loaded.add(entry.sessionId!);
     this.save();
   }
@@ -208,11 +214,16 @@ export class AcpConversationClient {
     const effort = entry.configOptions?.find(option => option.category === "thought_level");
     const values = (option?: acp.SessionConfigOption) => option?.type === "select"
       ? option.options.flatMap(item => "options" in item ? item.options : [item]) : [];
+    const efforts = values(effort).map(item => item.value);
+    const configuredEffort = this.options.configuration.effort ?? entry.defaultSettings?.effort;
+    const models = values(model).map(item => ({ value: item.value, name: item.name, efforts,
+      defaultEffort: configuredEffort && efforts.includes(configuredEffort) ? configuredEffort : undefined }));
     return {
+      defaultModel: models.find(item => item.value === this.options.configuration.model)?.value ?? entry.defaultSettings?.model,
       model: entry.thread.settings?.model ?? this.options.configuration.model ?? (typeof model?.currentValue === "string" ? model.currentValue : undefined),
       effort: entry.thread.settings?.effort ?? this.options.configuration.effort ?? (typeof effort?.currentValue === "string" ? effort.currentValue : undefined),
-      models: values(model).map(item => ({ value: item.value, name: item.name })),
-      efforts: values(effort).map(item => item.value),
+      models,
+      efforts,
     };
   }
 
@@ -248,7 +259,7 @@ export class AcpConversationClient {
         this.save();
         result = {};
         break;
-      case "turn/start": result = { turn: this.startTurn(params.threadId, params.input, { model: params.model, effort: params.effort }) }; break;
+      case "turn/start": result = { turn: this.startTurn(params.threadId, params.input, { model: params.model, effort: params.effort, modelMode: params.modelMode }) }; break;
       case "turn/interrupt": await this.interrupt(params.threadId, params.turnId); result = {}; break;
       default: throw new Error(`Unsupported ACP chat operation: ${method}`);
     }
@@ -264,7 +275,8 @@ export class AcpConversationClient {
     entry.thread.preview ||= input.filter(item => item.type === "text").map(item => item.text).join(" ").slice(0, 160);
     entry.thread.status = { type: "active" };
     entry.thread.updatedAt = turn.startedAt!;
-    entry.thread.settings = {
+    entry.thread.settings = settings.modelMode === "auto" ? { ...settings,
+      model: settings.model ?? entry.defaultSettings?.model, effort: settings.effort ?? entry.defaultSettings?.effort } : {
       model: settings.model ?? entry.thread.settings?.model ?? this.options.configuration.model,
       effort: settings.effort ?? entry.thread.settings?.effort ?? this.options.configuration.effort,
     };

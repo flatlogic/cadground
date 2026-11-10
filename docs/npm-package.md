@@ -7,17 +7,18 @@ the installed application. Your chosen AI harness still needs its own model acce
 
 ## Install and start
 
-The npm registry release is being prepared. For now, download the `npm-package`
-artifact from a successful [package check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
-or build the tarball from a source clone with `npm ci` and `npm run package`.
-Unzip the CI artifact to obtain the `.tgz` package, then run:
+The npm registry release is being prepared. Download the tested `.tgz` package
+from [GitHub releases](https://github.com/flatlogic/cadground/releases).
+You can also unzip the `npm-package` artifact from a successful
+[package check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
+or build the tarball from a source clone with `npm ci` and `npm run package`. Run:
 
 ```sh
-npm install --global /absolute/path/to/cadground-0.2.0.tgz
+npm install --global /absolute/path/to/cadground-0.2.1.tgz
 cadground
 ```
 
-On Windows, use a path such as `C:/Downloads/cadground-0.2.0.tgz`.
+On Windows, use a path such as `C:/Downloads/cadground-0.2.1.tgz`.
 The command opens http://127.0.0.1:5173/ in your browser. Keep the browser open for
 scene operations and use Ctrl+C in the terminal to stop the server.
 
