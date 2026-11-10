@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 — release preparation
+
+- Add README badges for licensing, releases, automated checks, Node.js, MCP and the agent skill.
+- Build an installable npm application with `cadground` and `cadground mcp` commands, a built frontend and JavaScript backend. Source clone startup remains supported.
+- Keep package projects, configuration, datasets and processing outputs under `~/CADground/`, with a configurable data directory independent of the installation.
+- Resolve native Codex/Claude executables and MCP entry points from installed dependencies, including npm's hoisted layout. Preserve the selected harness when serving the built UI.
+- Include the roof and room examples, CAD/PDF WebAssembly assets, fonts, instructions and required notices. Keep the large tower survey as an optional download.
+- Test the installed archive on Linux, Windows and macOS. Versioned releases build one archive, test it on all three systems and attach it to the release. Public npm publishing remains disabled until the repository launch and npm ownership/trusted publisher are configured.
+
+### Upgrade and internal testing
+
+Source users can stop the server, run `git pull --ff-only` and `npm ci`, then restart with `npm start`. Existing `.local/projects/` are unchanged. Package users can install the prepared tarball and run `cadground`; see [package setup](docs/npm-package.md) for commands, MCP and reusing a source clone's existing projects. The package does not automatically move or copy existing project data.
+
 ## 0.1.1 — 2026-11-09
 
 - Explain what agents can do in CADground: inspect scans from different viewpoints, take pictures, measure source geometry and reconstruct CAD.

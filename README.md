@@ -34,7 +34,7 @@ A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatl
 
 | | Open source on your computer | [CADground Cloud](https://cadground.ai/) |
 | --- | --- | --- |
-| Getting started | Clone this repository and install Node.js dependencies | Sign in and open a project in your browser |
+| Getting started | Clone this repository, or install the prepared application package | Sign in and open a project in your browser |
 | Running the editor | You run the local server and keep it updated | CADground runs and updates the hosted service |
 | Projects and files | Stored on your disk; you manage backups | Stored in your Cloud project |
 | AI agents | Connect your own MCP client or use built-in harness connections with your provider configuration | Hosted AI access and usage are managed by your Cloud plan; external agent access depends on the plan |
@@ -61,6 +61,17 @@ Open **http://127.0.0.1:5173/** in a WebGL2-capable browser. Select **Roof inspe
 Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npm start` again and open the existing project to continue. Local projects and outputs are under `.local/projects/` by default.
 
 Follow the [first-measurement walkthrough](docs/first-measurement.md) for a complete example with an inspection picture, measured endpoints and a saved result. It also covers common setup problems.
+
+### Install the application package
+
+For internal testing, download the `npm-package` artifact from a successful [package check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml), unzip it, and install its tarball:
+
+```sh
+npm install --global /path/to/cadground-0.2.0.tgz
+cadground
+```
+
+This runs the built application and opens your browser. It stores projects in `~/CADground/projects`, outside the installation. Node.js 24 is required; Git and build tools are unnecessary. The npm registry release is still being prepared. [Package installation, agent connection and updates](docs/npm-package.md)
 
 ## Open a CAD model
 

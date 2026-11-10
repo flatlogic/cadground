@@ -18,6 +18,12 @@ vi.mock("../demoScenes", async (importOriginal) => {
       url: "/scenes/test-pair/paired-demo-fixture/mesh.glb",
       previewSourceUrl: "/scenes/test-pair/paired-demo-fixture/cloud.ply",
       transform: { sourceUpAxis: "Z" as const },
+    }, {
+      id: "downloaded-demo-fixture", title: "Downloaded demo", name: "Downloaded demo",
+      format: "GLB + PLY", description: "Test fixture", previewUrl: "/demo-previews/fixture.webp",
+      url: "/scenes/test-pair/paired-demo-fixture/mesh.glb",
+      previewSourceUrl: "/scenes/test-pair/paired-demo-fixture/cloud.ply",
+      downloadArchive: "paired-demo-fixture.zip",
     }],
   };
 });
@@ -51,6 +57,19 @@ describe("current-project initialization", () => {
   afterEach(async () => {
     await hub.stop();
     await rm(root, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  });
+
+  it("loads an optional packaged demo from the persistent dataset folder", async () => {
+    vi.stubEnv("CADGROUND_DATA_DIR", root);
+    const downloaded = join(root, "deployment-library/scenes/test-pair/paired-demo-fixture");
+    await mkdir(downloaded, { recursive: true });
+    await writeFile(join(downloaded, "cloud.ply"), ply);
+    await writeFile(join(downloaded, "mesh.glb"), "downloaded mesh bytes");
+    await rm(join(assets, "scenes/test-pair"), { recursive: true });
+    const response = await setup("downloaded-demo-fixture");
+    expect(response.status, await response.text()).toBe(201);
+    expect(await readFile(join(root, "data/project/files/demo-downloaded-demo-fixture/mesh.glb"), "utf8")).toBe("downloaded mesh bytes");
   });
 
   const upload = async (filename: string, body: BodyInit) => {

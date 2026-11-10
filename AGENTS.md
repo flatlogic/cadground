@@ -4,6 +4,8 @@ Use the existing checkout and branch. Get the user's explicit approval before cr
 
 Use Node.js 24 and npm. From the root of the clone, run `npm ci` then `npm start`. Read the [README](README.md) for local URLs, storage and the optional tower. Open the browser, choose the roof or room, and keep its project tab open. The local editor works before a model provider is configured.
 
+For an installed npm application package, run `cadground` instead; connect MCP with `cadground mcp`. Its data defaults to `~/CADground/`, outside the installation and npm cache. Use the same data directory and ports for both commands. See [package installation](docs/npm-package.md) for tarball installation and clients that need an absolute Node executable path. Develop source changes in a source checkout, not in an installed package.
+
 Before using a CADground MCP tool, read the complete [CADground skill](.agents/skills/cadground/SKILL.md). The server also supplies it through `get_cadground_skill`. Keep the measurement and reconstruction guidance in [llms-read-this.md](llms-read-this.md).
 
 Connect the client to `node /absolute/path/to/cadground/scripts/mcp.mjs` over stdio. Use `list_workspaces`, choose the project from the browser URL with `select_workspace`, then confirm it with `get_current_workspace`. Verify that the browser is connected and the scene contains geometry. For a first measurement, take a picture, select two visible source points and pass their picture anchors to `measure`. Report the endpoints and distance in metres. Save any requested outputs in the active project.

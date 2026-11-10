@@ -165,7 +165,8 @@ export class CodexChat {
 
   private initialProvider(): ChatProvider {
     if (import.meta.env.CADGROUND_LOCAL_MODE !== "1") return "codex";
-    const saved = window.localStorage.getItem("cadground.local.aiProvider") ?? import.meta.env.CADGROUND_LOCAL_AI_PROVIDER ?? "codex";
+    const configured = document.querySelector<HTMLMetaElement>('meta[name="cadground-ai-provider"]')?.content;
+    const saved = window.localStorage.getItem("cadground.local.aiProvider") ?? configured ?? import.meta.env.CADGROUND_LOCAL_AI_PROVIDER ?? "codex";
     return isChatProvider(saved) ? saved : "codex";
   }
 

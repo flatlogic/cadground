@@ -110,13 +110,13 @@ const pythonPath = (): string => {
     return configured;
   }
   const candidates = [
-    resolve(PROJECT_ROOT, ".venv", "bin", "python"),
-    resolve(PROJECT_ROOT, ".venv", "Scripts", "python.exe"),
+    resolve(process.env.CADGROUND_DATA_DIR ?? PROJECT_ROOT, ".venv", "bin", "python"),
+    resolve(process.env.CADGROUND_DATA_DIR ?? PROJECT_ROOT, ".venv", "Scripts", "python.exe"),
   ];
   const local = candidates.find((candidate) => existsSync(candidate));
   if (!local) {
     throw new Error(
-      "The point-cloud reconstruction runtime is not installed. Run `npm run setup:reconstruction`.",
+      "The point-cloud reconstruction runtime is not installed. Run `cadground setup-reconstruction` for the npm package, or `npm run setup:reconstruction` in a source clone.",
     );
   }
   return local;
@@ -128,7 +128,7 @@ const polyfitBinaryPath = (): string => {
     return configured;
   }
   const path = resolve(
-    PROJECT_ROOT,
+    process.env.CADGROUND_DATA_DIR ?? PROJECT_ROOT,
     "build",
     process.platform === "win32"
       ? "polyfit-reconstruct.exe"

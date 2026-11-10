@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 const projectRoot = resolve(import.meta.dirname, "..");
-const environmentDirectory = resolve(projectRoot, ".venv");
+const environmentDirectory = resolve(process.env.CADGROUND_DATA_DIR ?? projectRoot, ".venv");
 const environmentPython =
   process.platform === "win32"
     ? resolve(environmentDirectory, "Scripts", "python.exe")

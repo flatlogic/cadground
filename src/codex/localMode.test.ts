@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -9,6 +10,16 @@ import { runtimeUploadPolicy } from "../uploadPolicy";
 afterEach(() => vi.unstubAllEnvs());
 
 describe("local subscription mode", () => {
+  it("keeps packaged application data and optional tools outside the installation", () => {
+    const directory = resolve("package data");
+    expect(localEnvironment({ CADGROUND_DATA_DIR: directory, CADGROUND_LOCAL_RECONSTRUCTION_PYTHON: "custom-python" })).toMatchObject({
+      CADGROUND_DATA_DIR: directory,
+      CADGROUND_WORKSPACE_ROOT: resolve(directory, "projects"),
+      CADGROUND_LOCAL_CHAT_CONFIG: resolve(directory, "chat.json"),
+      CADGROUND_DEMO_LIBRARY_ROOT: resolve(directory, "datasets"),
+      CADGROUND_RECONSTRUCTION_PYTHON: "custom-python",
+    });
+  });
   it("passes explicitly configured local examples to the server", () => {
     expect(localEnvironment({
       CADGROUND_LOCAL_DEMO_CATALOG: "/examples/catalog.json",

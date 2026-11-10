@@ -29,7 +29,7 @@ import type { CameraCapture } from "../core/types";
 import { serializeSceneExport } from "../persistence/sceneExchange";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "../..");
-const ARTIFACT_ROOT = join(PROJECT_ROOT, "artifacts");
+const ARTIFACT_ROOT = join(process.env.CADGROUND_DATA_DIR ?? PROJECT_ROOT, "artifacts");
 
 const safeSegment = (value: string): string => {
   const normalized = value

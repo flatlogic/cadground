@@ -156,7 +156,10 @@ export const prepareProjectDemo = async (
       }
       // Deployment owns this one library mount (public/scenes -> /opt/... ).
       // Beneath it, the normal resolver still rejects every linked asset/path.
-      const scenesRoot = await realpath(resolve(publicRoot, "scenes"));
+      const library = demo.downloadArchive && process.env.CADGROUND_DATA_DIR
+        ? deployedLibraryRoot
+        : publicRoot;
+      const scenesRoot = await realpath(resolve(library, "scenes"));
       const relativeAsset = url.slice("/scenes/".length);
       const [topDirectory, ...assetParts] = relativeAsset.split("/");
       let assetRoot = scenesRoot;

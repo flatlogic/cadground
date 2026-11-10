@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { nodeScriptArgs } from "../nodeRuntime";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -21,7 +22,7 @@ export class ExternalWorker implements Transport {
   async connect(): Promise<void> { await this.client.connect(this); }
 
   async start(): Promise<void> {
-    const child = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./server.ts", import.meta.url))], {
+    const child = spawn(process.execPath, nodeScriptArgs("src/mcp/server"), {
       cwd: fileURLToPath(new URL("../../", import.meta.url)), detached: true,
       stdio: ["pipe", "pipe", "pipe"], env: this.env,
     });

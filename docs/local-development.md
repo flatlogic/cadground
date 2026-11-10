@@ -1,5 +1,7 @@
 # Local development
 
+This guide covers a source clone. For the ready-built application, see [the npm package](npm-package.md). Its `cadground` command uses `~/CADground/` for data and runs without development dependencies.
+
 Start the editor with `npm start`. Its UI listens on 127.0.0.1:5173 and its Node server on 127.0.0.1:5174. Set `CADGROUND_LOCAL_UI_PORT` and `CADGROUND_LOCAL_HUB_PORT` to different available ports if needed. Use the same hub port for the external MCP server. Set `CADGROUND_LOCAL_PROJECTS` for both processes to move project files to another directory. The default is `.local/projects` in the clone. Stop the server before moving saved projects.
 
 ## Built-in chat
@@ -32,7 +34,7 @@ For `npm run build` and a separately started server, use `CADGROUND_DEMO_CATALOG
 
 ### Validation
 
-Run `npm test`, `npm run build` and `npm run test:startup`. To run a single test, use `npm test -- src/demoScenes.test.ts`. Keep the npm development dependencies installed for source use. Vite serves the frontend and the TypeScript loader runs the server.
+Run `npm test`, `npm run build` and `npm run test:startup`. To run a single test, use `npm test -- src/demoScenes.test.ts`. Keep the npm development dependencies installed for source use. Vite serves the frontend and the TypeScript loader runs the server. For packaging changes, also run `npm run package` followed by `npm run test:package`; this installs the tarball outside the source tree and checks startup, both included scans, WebSocket transport, MCP, native harness executables and project persistence across a reinstall. CI runs this installation check on all three operating systems.
 
 The startup check starts the local editor on available ports, checks its HTTP endpoints, and connects to stdio MCP from a different working directory containing spaces. It uses a temporary project directory, stops its own processes, and removes that test data when finished. It does not call a model provider. CI runs installation, build and this check on Ubuntu, Windows and macOS with Node.js 24; the full unit/integration suite runs on Ubuntu. Browser rendering and live provider authentication still need an interactive check such as the [first-measurement walkthrough](first-measurement.md).
 

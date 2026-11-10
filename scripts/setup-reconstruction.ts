@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { nodeScriptArgs } from "../src/nodeRuntime";
 
 const projectRoot = resolve(import.meta.dirname, "..");
-const environmentDirectory = resolve(projectRoot, ".venv");
+const environmentDirectory = resolve(process.env.CADGROUND_DATA_DIR ?? projectRoot, ".venv");
 const environmentPython =
   process.platform === "win32"
     ? resolve(environmentDirectory, "Scripts", "python.exe")
@@ -11,7 +12,7 @@ const environmentPython =
 
 const setupPython = spawnSync(
   process.execPath,
-  ["--import", "tsx", "scripts/setup-poisson.ts"],
+  nodeScriptArgs("scripts/setup-poisson"),
   {
     cwd: projectRoot,
     stdio: "inherit",
@@ -45,7 +46,7 @@ if (process.platform === "win32") {
   );
 }
 
-const outputDirectory = resolve(projectRoot, "build");
+const outputDirectory = resolve(process.env.CADGROUND_DATA_DIR ?? projectRoot, "build");
 const outputPath = resolve(outputDirectory, "polyfit-reconstruct");
 const sourcePath = resolve(
   projectRoot,

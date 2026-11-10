@@ -52,14 +52,14 @@ const poissonPython = async (): Promise<string> => {
     return configured;
   }
   const local = await firstExistingPath([
-    resolve(PROJECT_ROOT, ".venv", "bin", "python"),
-    resolve(PROJECT_ROOT, ".venv", "Scripts", "python.exe"),
+    resolve(process.env.CADGROUND_DATA_DIR ?? PROJECT_ROOT, ".venv", "bin", "python"),
+    resolve(process.env.CADGROUND_DATA_DIR ?? PROJECT_ROOT, ".venv", "Scripts", "python.exe"),
   ]);
   if (local) {
     return local;
   }
   throw new Error(
-    "The experimental Poisson runtime is not installed. Run `npm run setup:poisson`, then restart CADground.",
+    "The experimental Poisson runtime is not installed. Run `cadground setup-poisson` for the npm package, or `npm run setup:poisson` in a source clone, then restart CADground.",
   );
 };
 

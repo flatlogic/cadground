@@ -265,24 +265,13 @@ const QA_REPORT_SCHEMA_PATH = fileURLToPath(
     import.meta.url,
   ),
 );
-const DEFAULT_CLOUD_ROOT = fileURLToPath(
-  new URL("../../artifacts/session-clouds/", import.meta.url),
-);
-const DEFAULT_CONVERSION_ROOT = fileURLToPath(
-  new URL("../../artifacts/conversions/", import.meta.url),
-);
-const DEFAULT_BUILTIN_CONVERSION_ROOT = fileURLToPath(
-  new URL("../../artifacts/builtin-conversions/", import.meta.url),
-);
-const DEFAULT_POISSON_ROOT = fileURLToPath(
-  new URL("../../artifacts/poisson/", import.meta.url),
-);
-const DEFAULT_GEOMETRY_ROOT = fileURLToPath(
-  new URL("../../artifacts/mcp/geometry/", import.meta.url),
-);
-const DEFAULT_RECONSTRUCTION_ROOT = fileURLToPath(
-  new URL("../../artifacts/reconstructions/", import.meta.url),
-);
+const ARTIFACT_ROOT = resolve(process.env.CADGROUND_DATA_DIR ?? PROJECT_ROOT, "artifacts");
+const DEFAULT_CLOUD_ROOT = resolve(ARTIFACT_ROOT, "session-clouds");
+const DEFAULT_CONVERSION_ROOT = resolve(ARTIFACT_ROOT, "conversions");
+const DEFAULT_BUILTIN_CONVERSION_ROOT = resolve(ARTIFACT_ROOT, "builtin-conversions");
+const DEFAULT_POISSON_ROOT = resolve(ARTIFACT_ROOT, "poisson");
+const DEFAULT_GEOMETRY_ROOT = resolve(ARTIFACT_ROOT, "mcp", "geometry");
+const DEFAULT_RECONSTRUCTION_ROOT = resolve(ARTIFACT_ROOT, "reconstructions");
 export const DEFAULT_WORKSPACE_STATE_ROOT = fileURLToPath(
   new URL("../../data/local/cadground/workspaces/", import.meta.url),
 );

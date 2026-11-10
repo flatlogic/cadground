@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, extname, resolve } from "node:path";
+import { dirname, extname } from "node:path";
 import { Readable, Writable } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { nodeScriptArgs } from "../nodeRuntime";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import * as acp from "@agentclientprotocol/sdk";
 import { chatProviders, type AcpProvider, type ChatModelOptions, type ChatSettings } from "./chatProviders";
@@ -147,9 +147,9 @@ export class AcpConversationClient {
   private mcpServers(): acp.McpServer[] {
     const env = this.options.env;
     const root = env.CADGROUND_MCP_ROOT!;
-    const names = ["CADGROUND_LOCAL_MODE", "CADGROUND_WORKSPACE_ROOT", "CADGROUND_HUB_PORT", "CADGROUND_WORKSPACE_ID", "CADGROUND_SCENE_ID"];
+    const names = ["CADGROUND_LOCAL_MODE", "CADGROUND_DATA_DIR", "CADGROUND_POISSON_PYTHON", "CADGROUND_RECONSTRUCTION_PYTHON", "CADGROUND_POLYFIT_BINARY", "CADGROUND_WORKSPACE_ROOT", "CADGROUND_HUB_PORT", "CADGROUND_WORKSPACE_ID", "CADGROUND_SCENE_ID"];
     return [{ name: "cadground", command: process.execPath,
-      args: ["--import", pathToFileURL(resolve(root, "node_modules/tsx/dist/loader.mjs")).href, resolve(root, "src/mcp/server.ts")],
+      args: nodeScriptArgs("src/mcp/server", root),
       env: names.filter(name => env[name] !== undefined).map(name => ({ name, value: env[name]! })),
     }];
   }
