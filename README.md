@@ -1,5 +1,12 @@
 # CADground
 
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
+[![Latest release](https://img.shields.io/badge/release-latest-blue)](https://github.com/flatlogic/cadground/releases/latest)
+[![Checks](https://github.com/flatlogic/cadground/actions/workflows/editor.yml/badge.svg?branch=master)](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
+[![Node.js 24](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)](#run-it-locally)
+[![MCP](https://img.shields.io/badge/MCP-supported-6554c0)](#connect-your-ai-agent)
+[![Agent skill](https://img.shields.io/badge/agent-skill-6554c0)](.agents/skills/cadground/SKILL.md)
+
 CADground is a 3D workspace for AI agents working with real-world scans.
 
 It lets your agent fly around a captured site, look at it from different angles, take pictures, do measurements and reconstruct editable CAD geometry. Think of an engineer visiting a site to inspect and measure it: CADground gives an AI agent a similar set of tools to work with the captured 3D scene.
