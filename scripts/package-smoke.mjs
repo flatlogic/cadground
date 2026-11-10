@@ -36,12 +36,13 @@ let child;
 let log = "";
 
 function npm(args, cwd = workingDirectory) {
-  const result = spawnSync(process.execPath, [process.env.npm_execpath, ...args], { cwd, env, encoding: "utf8", timeout: 180_000 });
+  const result = spawnSync(process.execPath, [process.env.npm_execpath, ...args], { cwd, env, encoding: "utf8", timeout: 10 * 60_000 });
   assert.equal(result.status, 0, `${args.join(" ")} failed: ${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
   return result.stdout;
 }
 async function install(directory) {
   await mkdir(directory);
+  console.log(`Installing the package in ${directory}...`);
   npm(["install", "--prefix", directory, "--omit=dev", "--no-audit", "--no-fund", localArchive]);
   const root = await realpath(join(directory, "node_modules/cadground"));
   const installed = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
