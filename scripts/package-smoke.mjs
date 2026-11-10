@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, copyFile, mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { access, copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -43,7 +43,7 @@ function npm(args, cwd = workingDirectory) {
 async function install(directory) {
   await mkdir(directory);
   npm(["install", "--prefix", directory, "--omit=dev", "--no-audit", "--no-fund", localArchive]);
-  const root = join(directory, "node_modules/cadground");
+  const root = await realpath(join(directory, "node_modules/cadground"));
   const installed = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   assert.equal(installed.version, manifest.version);
   assert.equal(installed.bin.cadground, "src/local/cli.js");
