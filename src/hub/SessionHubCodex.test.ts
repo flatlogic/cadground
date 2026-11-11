@@ -134,14 +134,39 @@ describe("SessionHub Codex screenshots", () => {
     expect(await response.json()).toMatchObject({ ok: false, error: expect.stringContaining("local mode") });
   });
 
-  it("rejects browser model and effort overrides outside local mode", async () => {
+  it("rejects unsupported hosted models and custom thinking effort", async () => {
     vi.stubEnv("CADGROUND_LOCAL_MODE", "");
     for (const settings of [{ model: "custom-model" }, { effort: "low" }]) {
       const response = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
         method: "POST", body: JSON.stringify({ message: "Inspect", ...settings }),
       });
-      expect(await response.json()).toMatchObject({ ok: false, error: expect.stringContaining("local mode") });
+      expect(await response.json()).toMatchObject({ ok: false,
+        error: expect.stringContaining("model" in settings ? "not included in your plan" : "local mode") });
     }
+  });
+
+  it("restricts Free to Sol and rejects Astra before starting a paid turn", async () => {
+    vi.stubEnv("CADGROUND_LOCAL_MODE", "");
+    vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "test-free-organization");
+    const options = await (await fetch(`${hub!.origin}/codex/models?scene=demo`)).json();
+    expect(options.defaultModel).toBe("gpt-6.1-sol");
+    expect(options.models.map((model: { value: string }) => model.value)).toEqual(["gpt-6.1-sol"]);
+    const rejected = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
+      method: "POST", body: JSON.stringify({ message: "Inspect", model: "gpt-6-astra" }),
+    });
+    expect(await rejected.json()).toMatchObject({ ok: false, error: expect.stringContaining("Astra 6 requires Pro") });
+    const allowed = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
+      method: "POST", body: JSON.stringify({ message: "Inspect", model: "gpt-6.1-sol" }),
+    });
+    expect(allowed.status).toBe(201);
+  });
+
+  it("offers Astra by default and Sol as a second model on Pro", async () => {
+    vi.stubEnv("CADGROUND_LOCAL_MODE", "");
+    vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "");
+    const options = await (await fetch(`${hub!.origin}/codex/models?scene=demo`)).json();
+    expect(options.defaultModel).toBe("gpt-6-astra");
+    expect(options.models.map((model: { value: string }) => model.value)).toEqual(["gpt-6-astra", "gpt-6.1-sol"]);
   });
 
   it("resolves an uploaded screenshot inside the project for the agent", async () => {

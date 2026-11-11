@@ -1,5 +1,6 @@
 import { appendChatFileReferences } from "../chatAttachments";
-import { isModelFile, isProjectModelPath, runtimeUploadPolicy, uploadRejection, UploadPolicyError, MAX_PROJECT_FILE_BYTES, MAX_CHAT_ATTACHMENTS, MAX_CHAT_IMAGE_BYTES } from "../uploadPolicy";
+import { isModelFile, isProjectModelPath, runtimeUploadPolicy, uploadRejection, UploadPolicyError, MAX_PROJECT_FILE_BYTES, MAX_CHAT_ATTACHMENTS, MAX_CHAT_IMAGE_BYTES, FREE_PROJECT_STORAGE_BYTES } from "../uploadPolicy";
+import { workspaceFileBytes } from "./workspaceFiles";
 import { CODEX_MODEL_CATALOG_ARGS } from "../codex/modelCatalog";
 import { codexInvocation } from "../codex/localMode";
 import { createHash, randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
@@ -256,7 +257,7 @@ const MAX_GEOMETRY_ASSET_BYTES = 2 * 1024 * 1024 * 1024;
 const REGISTRATION_PIXEL_DIFFERENCE = 14;
 const REGISTRATION_DILATION_RADIUS = 6;
 const CODEX_MODEL =
-  process.env.CADGROUND_CODEX_MODEL?.trim() || "gpt-6-astra";
+  process.env.CADGROUND_FREE_ORGANIZATION_ID ? "gpt-6.1-sol" : process.env.CADGROUND_CODEX_MODEL?.trim() || "gpt-6-astra";
 const CODEX_REASONING_EFFORT = process.env.CADGROUND_LOCAL_MODE === "1" ? process.env.CADGROUND_CODEX_REASONING_EFFORT ?? "medium" : "xhigh";
 const PROJECT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const QA_REPORT_SCHEMA_PATH = fileURLToPath(
@@ -515,6 +516,8 @@ export class SessionHub {
   private readonly publicAssetRoot: string;
   private readonly demoLibraryRoot: string;
   private readonly uploadPolicy = runtimeUploadPolicy(process.env);
+  private reservedUploadBytes = 0;
+  private uploadStorageRevision = 0;
 
   constructor(
     host = "127.0.0.1",
@@ -5257,7 +5260,6 @@ export class SessionHub {
     }
 
     if (request.method === "GET" && url.pathname === "/codex/models") {
-      if (process.env.CADGROUND_LOCAL_MODE !== "1") throw new Error("Model selection is only available in local mode.");
       const options = await codexConversations.modelOptions(url.searchParams.get("threadId") ?? undefined);
       this.sendJson(response, 200, { ok: true, ...options });
       return true;
@@ -5286,13 +5288,17 @@ export class SessionHub {
       }>(request, {});
       const settings: ChatSettings = {};
       if (body.modelMode !== undefined) {
-        if (process.env.CADGROUND_LOCAL_MODE !== "1") throw new Error("Chat settings may only be selected in local mode.");
+        if (process.env.CADGROUND_LOCAL_MODE !== "1" && body.modelMode === "custom") {
+          throw new WorkspaceFileError(403, "Custom models are only available in local mode.");
+        }
         if (body.modelMode !== "auto" && body.modelMode !== "custom") throw new WorkspaceFileError(400, "Invalid model selection mode.");
         settings.modelMode = body.modelMode;
       }
       for (const key of ["model", "effort"] as const) {
         if (body[key] === undefined) continue;
-        if (process.env.CADGROUND_LOCAL_MODE !== "1") throw new Error("Chat settings may only be selected in local mode.");
+        if (process.env.CADGROUND_LOCAL_MODE !== "1" && key === "effort") {
+          throw new WorkspaceFileError(403, "Custom thinking effort is only available in local mode.");
+        }
         if (typeof body[key] !== "string" || !body[key].trim() || body[key].length > 500) {
           throw new WorkspaceFileError(400, `Invalid ${key} selection.`);
         }
@@ -6730,8 +6736,10 @@ export class SessionHub {
     const metadataPath = resolve(this.cloudRoot, `${id}.json`);
     const pendingMetadataPath = `${metadataPath}.tmp`;
     await mkdir(this.cloudRoot, { recursive: true });
+    const storage = await this.reserveUploadStorage(request);
     try {
-      await pipeline(request, createWriteStream(path, { flags: "wx" }));
+      await pipeline(Readable.from(request.iterator({ destroyOnReturn: false })), storage.limiter,
+        createWriteStream(path, { flags: "wx" }));
       await writeFile(pendingMetadataPath, JSON.stringify({ name }) + "\n", {
         flag: "wx",
       });
@@ -6740,6 +6748,8 @@ export class SessionHub {
       await rm(path, { force: true });
       await rm(pendingMetadataPath, { force: true });
       throw error;
+    } finally {
+      storage.release();
     }
     this.sharedClouds.set(id, { path, name });
     return { id, name };
@@ -7320,7 +7330,7 @@ export class SessionHub {
     );
     const path = resolve(uploadDirectory, name);
     const outputDirectory = resolve(this.projectConversionRoot, id);
-    await mkdir(uploadDirectory, { recursive: true });
+    const storage = await this.reserveUploadStorage(request);
     let receivedBytes = 0;
     const limiter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
@@ -7337,8 +7347,10 @@ export class SessionHub {
       },
     });
     try {
+      await mkdir(uploadDirectory, { recursive: true });
       await pipeline(
-        request,
+        Readable.from(request.iterator({ destroyOnReturn: false })),
+        storage.limiter,
         limiter,
         createWriteStream(path, { flags: "wx" }),
       );
@@ -7355,6 +7367,8 @@ export class SessionHub {
         );
       }
       throw error;
+    } finally {
+      storage.release();
     }
     return {
       id,
@@ -7418,8 +7432,8 @@ export class SessionHub {
     const stagingRoot = resolve(this.projectRoot, ".cadground", "uploads");
     await mkdir(stagingRoot, { recursive: true });
     await resolveWorkspacePath(workspaceRoot, relative(workspaceRoot, stagingRoot).split(sep).join("/"));
-    const stagingDirectory = await mkdtemp(resolve(stagingRoot, "upload-"));
-    const stagedPath = resolve(stagingDirectory, "payload");
+    const storage = await this.reserveUploadStorage(request);
+    let stagingDirectory: string | undefined;
     let receivedBytes = 0;
     const limiter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
@@ -7436,16 +7450,64 @@ export class SessionHub {
       },
     });
     try {
+      stagingDirectory = await mkdtemp(resolve(stagingRoot, "upload-"));
+      const stagedPath = resolve(stagingDirectory, "payload");
       await pipeline(
         Readable.from(request.iterator({ destroyOnReturn: false })),
+        storage.limiter,
         limiter,
         createWriteStream(stagedPath, { flags: "wx" }),
       );
       await link(stagedPath, filePath);
     } finally {
-      await rm(stagingDirectory, { recursive: true, force: true });
+      storage.release();
+      if (stagingDirectory) {
+        await rm(stagingDirectory, { recursive: true, force: true });
+      }
     }
     return { name, byteLength: receivedBytes };
+  }
+
+  private async reserveUploadStorage(request: IncomingMessage): Promise<{ limiter: Transform; release: () => void }> {
+    let maximum = Infinity;
+    let reserved = 0;
+    if (this.uploadPolicy.tier === "free") {
+      // Retry if an upload finished or reserved space while files were counted.
+      // A finished upload must be counted on disk before its reservation is gone.
+      let used: number;
+      let revision: number;
+      do {
+        revision = this.uploadStorageRevision;
+        used = await workspaceFileBytes(this.projectRoot) + await workspaceFileBytes(this.cloudRoot);
+      } while (revision !== this.uploadStorageRevision);
+      const available = Math.max(0, FREE_PROJECT_STORAGE_BYTES - used - this.reservedUploadBytes);
+      const length = request.headers["content-length"];
+      maximum = length === undefined ? available : Number(length);
+      if (!Number.isSafeInteger(maximum) || maximum < 0) {
+        throw new WorkspaceFileError(400, "Invalid upload size.");
+      }
+      if (maximum > available || (maximum === 0 && length === undefined)) {
+        throw new WorkspaceFileError(413, "Your Free project's 100 MB storage allowance is full. Delete project files or upgrade to Pro.");
+      }
+      reserved = maximum;
+      this.reservedUploadBytes += reserved;
+      this.uploadStorageRevision += 1;
+    }
+    let received = 0;
+    const limiter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        received += chunk.length;
+        if (received > maximum) {
+          callback(new WorkspaceFileError(413, "This upload exceeds your Free project's available storage. Free includes 100 MB."));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    return { limiter, release: () => {
+      this.reservedUploadBytes -= reserved;
+      this.uploadStorageRevision += 1;
+    } };
   }
 
   private async resolveProjectFile(requestedPath: string): Promise<string> {

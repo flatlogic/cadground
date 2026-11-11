@@ -7,7 +7,7 @@ import { CodexAppServerClient } from "./CodexAppServerClient";
 import { ClaudeConversationClient } from "./ClaudeConversationClient";
 import { AcpConversationClient } from "./AcpConversationClient";
 import { localChatLaunch } from "./localChatConfig";
-import { modelUnavailable, type ChatProvider, type ChatSettings, type ChatModelOptions } from "./chatProviders";
+import { hostedChatModels, modelUnavailable, type ChatProvider, type ChatSettings, type ChatModelOptions } from "./chatProviders";
 import type {
   CodexRequestId,
   CodexStreamEvent,
@@ -174,6 +174,7 @@ export class CodexConversationService {
   }
 
   async modelOptions(threadId?: string): Promise<ChatModelOptions> {
+    if (!this.local) return hostedChatModels(process.env);
     if (this.client instanceof AcpConversationClient || this.client instanceof ClaudeConversationClient) {
       return this.client.modelOptions(threadId);
     }
@@ -215,7 +216,14 @@ export class CodexConversationService {
   }
 
   private async resolveSettings(settings: ChatSettings, threadId?: string): Promise<ChatSettings> {
-    if (!this.local) return settings;
+    if (!this.local) {
+      const options = hostedChatModels(process.env);
+      const model = settings.modelMode === "auto" || !settings.model ? options.defaultModel : settings.model;
+      if (settings.modelMode === "custom" || !options.models.some(item => item.value === model)) {
+        throw new Error("This model is not included in your plan. Astra 6 requires Pro.");
+      }
+      return { model, effort: this.reasoningEffort };
+    }
     if (settings.modelMode === "custom" && settings.model) return settings;
     const options = await this.modelOptions(threadId);
     const automatic = settings.modelMode === "auto" || !settings.model;

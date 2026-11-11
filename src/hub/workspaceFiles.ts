@@ -8,6 +8,39 @@ export class WorkspaceFileError extends Error {
   }
 }
 
+export const workspaceFileBytes = async (root: string): Promise<number> => {
+  let details;
+  try {
+    details = await lstat(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return 0;
+    }
+    throw error;
+  }
+  if (details.isSymbolicLink()) {
+    return 0;
+  }
+  if (!details.isDirectory()) {
+    return details.size;
+  }
+  let names;
+  try {
+    names = await readdir(root);
+  } catch (error) {
+    // A completed upload can remove its staging directory after lstat.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return 0;
+    }
+    throw error;
+  }
+  let total = 0;
+  for (const name of names) {
+    total += await workspaceFileBytes(resolve(root, name));
+  }
+  return total;
+};
+
 // Never follow links: even a link inside a workspace can point to another project.
 export const resolveWorkspacePath = async (root: string, path: string): Promise<string> => {
   if (isAbsolute(path) || path.includes("\\") || /[\u0000-\u001f\u007f]/.test(path)) {

@@ -1,4 +1,5 @@
 export const MAX_PROJECT_FILE_BYTES = 8 * 1024 * 1024 * 1024;
+export const FREE_PROJECT_STORAGE_BYTES = 100 * 1000 * 1000;
 export const MAX_CHAT_ATTACHMENTS = 10;
 export const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024;
 

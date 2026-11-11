@@ -128,7 +128,7 @@ describe("CodexConversationService", () => {
     const service = new CodexConversationService({
       cwd: process.cwd(), mcpRoot: process.cwd(), workspaceId: "new-free-chat",
       sceneId: "demo", sceneKey: "builtin:demo", projectRoot: process.cwd(),
-      model: "test-model", reasoningEffort: "xhigh",
+      model: "gpt-6-astra", reasoningEffort: "xhigh",
       launch: (_command, _args, options) => spawn(process.execPath, ["-e", `let firstMessageStarted = false;\n${server}`], options),
     });
     try {
@@ -148,7 +148,7 @@ describe("CodexConversationService", () => {
     const capabilities: Array<string | undefined> = [];
     const service = new CodexConversationService({ cwd: process.cwd(), mcpRoot: process.cwd(),
       workspaceId: "pro-task", sceneId: "demo", sceneKey: "builtin:demo", projectRoot: process.cwd(),
-      model: "test-model", reasoningEffort: "xhigh",
+      model: "gpt-6-astra", reasoningEffort: "xhigh",
       launch: (_command, _args, options) => {
         capabilities.push(options.env?.CADGROUND_TASK_COMMAND_TOKEN);
         return spawn(process.execPath, ["-e", FAKE_APP_SERVER], options);
@@ -187,7 +187,7 @@ describe("CodexConversationService", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const service = new CodexConversationService({ cwd: process.cwd(), mcpRoot: process.cwd(),
       workspaceId: "pro-crash", sceneId: "demo", sceneKey: "builtin:demo", projectRoot: process.cwd(),
-      model: "test-model", reasoningEffort: "xhigh", launch: (_command, _args, options) => {
+      model: "gpt-6-astra", reasoningEffort: "xhigh", launch: (_command, _args, options) => {
         leader = spawn(process.execPath, ["-e", FAKE_APP_SERVER], options); return leader;
       } });
     try {
@@ -211,7 +211,7 @@ describe("CodexConversationService", () => {
       sceneId: "demo",
       sceneKey: "builtin:demo",
       projectRoot: process.cwd(),
-      model: "test-model",
+      model: "gpt-6-astra",
       reasoningEffort: "xhigh",
       launch: (_command, _args, options) =>
         spawn(process.execPath, ["-e", FAKE_APP_SERVER], options),
@@ -241,7 +241,7 @@ describe("CodexConversationService", () => {
       sceneId: "e1",
       sceneKey: "builtin:e1",
       projectRoot: process.cwd(),
-      model: "test-model",
+      model: "gpt-6-astra",
       reasoningEffort: "xhigh",
       launch: (_command, _args, options) =>
         spawn(process.execPath, ["-e", FAKE_APP_SERVER], options),
@@ -268,7 +268,7 @@ describe("CodexConversationService", () => {
       sceneId: "upload:scan-1",
       sceneKey: "shared-file:scan-1",
       projectRoot: process.cwd(),
-      model: "test-model",
+      model: "gpt-6-astra",
       reasoningEffort: "xhigh",
       launch: (_command, _args, options) =>
         spawn(process.execPath, ["-e", FAKE_APP_SERVER], options),
@@ -280,7 +280,7 @@ describe("CodexConversationService", () => {
     try {
       const thread = await service.startThread();
       expect(thread.source).toMatchObject({
-        model: "test-model",
+        model: "gpt-6-astra",
         effort: "xhigh",
         threadSource:
           "cadground:workspace-images:upload:scan-1",
@@ -311,7 +311,7 @@ describe("CodexConversationService", () => {
         },
       ]);
       expect(turn.items[0]?.arguments).toMatchObject({
-        model: "test-model",
+        model: "gpt-6-astra",
         effort: "xhigh",
       });
       await service.stop();
@@ -340,7 +340,7 @@ describe("CodexConversationService", () => {
       sceneId: "hotel-alba-tampa",
       sceneKey: "builtin:hotel-alba-tampa",
       projectRoot: process.cwd(),
-      model: "test-model",
+      model: "gpt-6-astra",
       reasoningEffort: "xhigh",
       launch: (_command, _args, options) =>
         spawn(process.execPath, ["-e", FAKE_APP_SERVER], options),

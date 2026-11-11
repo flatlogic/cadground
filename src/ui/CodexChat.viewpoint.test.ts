@@ -14,6 +14,7 @@ const makeChat = (activeThreadId?: string) => {
     removeEmptyMessage: vi.fn(), appendOptimisticUserMessage: vi.fn(), setComposerBusy: vi.fn(),
     upsertItem: vi.fn(), setText: vi.fn(), threadTitle: () => "title", element: () => ({}),
     clearChatImages: vi.fn(), renderRunningState: vi.fn(), scheduleThreadRefresh: vi.fn(), appendSystemMessage,
+    modelOptions: {}, selectedSettings: () => ({ modelMode: "auto" }), saveSettings: vi.fn(),
   });
   const send = () => (chat as unknown as { sendMessage(): Promise<void> }).sendMessage();
   return { chat, snapshot, captureTaskViewpoint, fetchJson, send, input, appendSystemMessage };
@@ -27,7 +28,7 @@ describe("chat task camera snapshot", () => {
     expect(captureTaskViewpoint.mock.invocationCallOrder[0]).toBeLessThan(fetchJson.mock.invocationCallOrder[0]!);
     const [url, init] = fetchJson.mock.calls[0]!;
     expect(url).toBe(thread ? `/codex/threads/${thread}/turns` : "/codex/threads");
-    expect(JSON.parse(init.body)).toEqual({ message: "Describe this view", imagePaths: [], taskViewpoint: snapshot });
+    expect(JSON.parse(init.body)).toEqual({ message: "Describe this view", imagePaths: [], taskViewpoint: snapshot, modelMode: "auto" });
   });
 
   it("does not start a task when obtaining the camera fails and preserves the draft", async () => {

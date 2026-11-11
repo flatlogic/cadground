@@ -48,7 +48,13 @@ beforeEach(() => {
     if (!thread) throw new Error(`Unexpected request: ${path}`);
     return response({ ok: true, thread });
   });
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input)).pathname.endsWith("/codex/models")) {
+      return response({ ok: true, defaultModel: "gpt-6-astra",
+        models: [{ value: "gpt-6-astra", name: "Astra 6" }], efforts: [] });
+    }
+    return fetchMock(input, init);
+  });
   create();
 });
 

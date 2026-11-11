@@ -74,6 +74,7 @@ const makeChat = () => {
     disposed: false, uploadingPointCloud: false, startingTurn: false, chatImages: images, itemElements: new Map(), itemTimestamps: new Map(), turnElements: new Map(), openDetails: new Set(),
     renderChatImages: vi.fn(), renderRequests: vi.fn(), renderThreads: vi.fn(),
     emptyMessage: vi.fn(), clearChatImages: vi.fn(), renderThread: vi.fn(),
+    loadModelOptions: vi.fn().mockResolvedValue(undefined),
   });
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);

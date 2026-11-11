@@ -245,12 +245,12 @@ export class CodexChat {
       </header>
       <div class="codex-chat-layout">
         <nav class="codex-chat-sidebar" aria-label="CADground AI conversations">
-          ${import.meta.env.CADGROUND_LOCAL_MODE === "1" ? `
           <div class="codex-chat-provider">
+            ${import.meta.env.CADGROUND_LOCAL_MODE === "1" ? `
             <label for="codex-chat-provider">Harness</label>
             <select id="codex-chat-provider" aria-label="AI provider">
               ${Object.entries(chatProviders).map(([value, name]) => `<option value="${value}" ${this.provider === value ? "selected" : ""}>${name}</option>`).join("")}
-            </select>
+            </select>` : ""}
             <label for="codex-chat-model">Model</label>
             <select id="codex-chat-model" aria-label="Model"><option value="">Automatic (recommended)</option></select>
             <div id="codex-chat-custom-model-settings" hidden>
@@ -260,7 +260,7 @@ export class CodexChat {
             <label id="codex-chat-effort-label" for="codex-chat-effort" hidden>Thinking effort</label>
             <select id="codex-chat-effort" aria-label="Thinking effort" hidden></select>
             <small id="codex-chat-model-status" role="status"></small>
-          </div>` : ""}
+          </div>
           <button id="codex-chat-new" class="codex-chat-new" type="button">+ New conversation</button>
           <label class="codex-chat-search">
             <span class="visually-hidden">Search conversations</span>
@@ -947,7 +947,6 @@ export class CodexChat {
   }
 
   private selectedSettings(): ChatSettings {
-    if (import.meta.env.CADGROUND_LOCAL_MODE !== "1") return {};
     const selected = this.element<HTMLSelectElement>("#codex-chat-model").value;
     const custom = selected === "__custom__";
     const model = custom ? this.element<HTMLInputElement>("#codex-chat-custom-model").value.trim() : selected;
@@ -957,12 +956,11 @@ export class CodexChat {
   }
 
   private saveSettings(): void {
-    if (import.meta.env.CADGROUND_LOCAL_MODE !== "1") return;
     window.localStorage.setItem(this.settingsKey(), JSON.stringify(this.selectedSettings()));
   }
 
   private async loadModelOptions(): Promise<void> {
-    if (import.meta.env.CADGROUND_LOCAL_MODE !== "1" || this.shell.hidden) return;
+    if (this.shell.hidden) return;
     const loadId = ++this.modelLoadId;
     const key = this.settingsKey();
     const current = () => !this.disposed && loadId === this.modelLoadId && key === this.settingsKey();
@@ -972,7 +970,7 @@ export class CodexChat {
     this.element<HTMLSelectElement>("#codex-chat-model").replaceChildren(new Option("Automatic (recommended)", ""));
     this.element("#codex-chat-custom-model-settings").hidden = true;
     this.renderEfforts();
-    this.setText("#codex-chat-model-status", "Loading harness settings…");
+    this.setText("#codex-chat-model-status", "Loading models…");
     try {
       const options = await this.fetchJson<ChatModelOptions & { ok: boolean }>(`/codex/models${this.activeThreadId ? `?threadId=${encodeURIComponent(this.activeThreadId)}` : ""}`);
       if (!current()) return;
@@ -981,8 +979,9 @@ export class CodexChat {
       const preference = latest ? JSON.parse(latest) as ChatSettings : settings;
       const select = this.element<HTMLSelectElement>("#codex-chat-model");
       select.replaceChildren(new Option("Automatic (recommended)", ""),
-        ...options.models.map(model => new Option(model.name, model.value)), new Option("Advanced: custom model…", "__custom__"));
-      const custom = preference.modelMode === "custom";
+        ...options.models.map(model => new Option(model.name, model.value)),
+        ...(import.meta.env.CADGROUND_LOCAL_MODE === "1" ? [new Option("Advanced: custom model…", "__custom__")] : []));
+      const custom = import.meta.env.CADGROUND_LOCAL_MODE === "1" && preference.modelMode === "custom";
       const available = options.models.some(model => model.value === preference.model);
       const stale = preference.modelMode !== "auto" && preference.model && !custom && !available;
       select.value = custom ? "__custom__" : preference.modelMode !== "auto" && available ? preference.model! : "";
@@ -1304,7 +1303,7 @@ export class CodexChat {
       const scope = new URL(this.apiUrl(endpoint));
       scope.searchParams.delete("editorSession");
       const key = "cadground.pendingChat:" + JSON.stringify([scope.href, taskViewpoint?.sceneKey]);
-      if (import.meta.env.CADGROUND_LOCAL_MODE === "1" && !this.modelOptions) await this.loadModelOptions();
+      if (!this.modelOptions) await this.loadModelOptions();
       const settings = this.selectedSettings();
       this.saveSettings();
       const signature = JSON.stringify([message, imagePaths, filePaths, settings]);
