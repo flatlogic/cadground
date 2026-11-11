@@ -30,6 +30,68 @@ A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatl
 
 </details>
 
+## From a scan to measurements, reports and CAD
+
+Capture a place once, then let your agent explore it, take inspection pictures, measure what you need and prepare the deliverables. You can use built-in Chat or [connect your own AI agent](#connect-your-ai-agent).
+
+### 1. Capture your place
+
+Scan a room, terrace or equipment area with a phone app such as [Scaniverse](https://www.nianticspatial.com/products/capture) or [Polycam](https://learn.poly.cam/hc/en-us/articles/36655587097620-How-to-Use-Space-Mode-with-LiDAR-enabled-devices). Choose a capture mode that exports a mesh; **GLB** is a convenient way to bring its geometry and textures into CADground. Export availability depends on the app, device and plan.
+
+For roofs, buildings or larger sites, use a drone survey or laser scan. Process photographs into a point cloud or mesh in your capture software first. CADground also opens **PLY and PCD point clouds** and **E57 surveys**. Capture the surfaces you want measured, including the sides of openings and equipment, and record a known physical dimension to check the scan's scale.
+
+You can also start with a client's existing scan or one of the [included examples](#examples).
+
+### 2. Open the scan or model
+
+Name your project, drop in the files, select **Scene to open**, then click **Start with these files**. For a captured mesh, choose **Open as → Scan** to use it as the measurement source. Check that the important surfaces are visible and confirm the units against your known dimension.
+
+Already have a design or equipment model? Use **File → Import 3D Model…** to add a [supported CAD model](#open-a-cad-model) to the same project so the agent can compare it with the captured site. Ask it to confirm scale and alignment before comparing positions or clearances.
+
+### 3. Add the information the agent needs
+
+Use **Files → Upload files** to add floor plans, reference photos, equipment datasheets, requirements, a report template or a previous report to follow. A PDF plan helps explain the task; a STEP or IFC model provides geometry to place and compare. Name the files in your request and explain what each one is for.
+
+For example:
+
+> Use `ac-unit.pdf` for the unit dimensions and service clearances, `roof-plan.pdf` for the proposed location, and `report-template.docx` for the report structure. Check whether the unit fits beside the existing equipment. Show the measured gaps and any places the scan does not cover.
+
+### 4. Ask your agent to inspect and measure
+
+Describe the result you want in plain language. Keep **Chat** beside the 3D view and turn on **Drone POV** to follow the agent flying around the scene, taking pictures and choosing measurement points.
+
+> Fly around this room, take a top-down picture and measure the wall lengths, ceiling height and doorway widths. Mark the measurement endpoints in the scene. Give me a table in metres and annotated pictures so I can review the results.
+
+Start with one area or question, review the result, then continue in the same conversation. The [first-measurement walkthrough](docs/first-measurement.md) shows a complete recorded roof measurement.
+
+### 5. Review the result and reconstruct what you need
+
+Inspect the marked endpoints, pictures and units. Ask the agent to correct a selection, inspect another angle or compare a proposed position with your supplied requirements.
+
+If you need editable CAD, ask for the specific parts to reconstruct:
+
+> Reconstruct the walls and door openings from this scan as editable CAD geometry. Match the existing surfaces, compare the reconstruction with the scan and show the differences. Identify any dimensions inferred from incomplete data.
+
+You can stop at measurements and a report when that is all the task requires.
+
+### 6. Prepare and download the deliverables
+
+> Prepare a report using my template's sections. Include an overview, annotated views, a measurement table, the reference filenames and unresolved questions. Save the report and a CSV of the measurements under `outputs/`, and tell me which files are final.
+
+Ask for PDF or an editable document when your agent has the tools to generate it; HTML or Markdown plus CSV also work. Open **Files → Outputs**, review the generated files and select **Download**. Use **Refresh files** if a newly saved result has not appeared yet.
+
+For geometry, use **Geometry tools** to export **STEP**, **STL** or **CADground JSON**. STEP transfers reconstructed or imported CAD geometry; reconstruct the required parts before exporting a raw scan as CAD. Check scale and orientation in the receiving application. Keep the original scan and reference files alongside the deliverables.
+
+### More things to ask your agent
+
+| Task | Bring | Example request |
+| --- | --- | --- |
+| Room measurements and renovation | Room scan, existing floor plan | “Measure the walls and openings, compare them with this plan, and prepare a dimensioned top-down view and a CSV.” |
+| Equipment placement | Roof or plant-room scan, equipment model or datasheet | “Place this unit in the proposed area, check the supplied service clearances, and show the gaps in annotated views.” |
+| Roof inspection | Roof scan, inspection checklist, report template | “Inspect the visible roof surfaces and equipment, take pictures of the areas on my checklist, and prepare a report with measurements and observations.” |
+| As-built versus design | Site scan, STEP or IFC design model | “Confirm the models are aligned, compare these components with the scan, and report their position and size differences.” |
+| Scan-to-CAD reconstruction | Scan, target parts and required detail | “Reconstruct these walls, openings and columns, show how they fit the scan, and prepare STEP geometry and a report for review.” |
+
 ## Choose how to run it
 
 | | Open source on your computer | [CADground Cloud](https://cadground.ai/) |
