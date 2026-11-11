@@ -1,11 +1,60 @@
 import { lstat, readdir, realpath, unlink } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { createConnection } from "node:net";
 import type { WorkspaceFileEntry, WorkspaceFileListing } from "../workspaceFiles";
 
 export class WorkspaceFileError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);
   }
+}
+
+export async function hostedStorageRequest(socketPath: string, request: { action: "status" } | {
+  action: "demo"; demoId: string; workspace: string;
+}): Promise<Record<string, unknown>> {
+  return new Promise((resolveRequest, reject) => {
+    const socket = createConnection(socketPath);
+    let response = "";
+    socket.setTimeout(15_000, () => socket.destroy(new Error("Project storage request timed out.")));
+    socket.on("error", error => {
+      console.error("[CADground storage]", error);
+      reject(new WorkspaceFileError(503, "Project storage is unavailable. Please try again."));
+    });
+    socket.on("connect", () => socket.write(JSON.stringify(request) + "\n"));
+    socket.on("data", chunk => {
+      response += chunk.toString("utf8");
+      if (response.length > 65_536) {
+        socket.destroy(new Error("Invalid project storage response."));
+      }
+    });
+    socket.on("end", () => {
+      try {
+        const data = JSON.parse(response) as Record<string, unknown>;
+        if (data.ok !== true) {
+          console.error("[CADground storage]", data.error);
+          throw new WorkspaceFileError(503, "Project storage could not complete this request. Please try again.");
+        }
+        resolveRequest(data);
+      } catch (error) {
+        reject(error);
+      } finally {
+        socket.destroy();
+      }
+    });
+  });
+}
+
+export async function hostedStorageStatus(socketPath: string): Promise<{
+  tier: "free" | "pro"; storageUsed: number; storageLimit: number; availableBytes: number;
+}> {
+  const status = await hostedStorageRequest(socketPath, { action: "status" });
+  if ((status.tier !== "free" && status.tier !== "pro") ||
+      ![status.storageUsed, status.storageLimit, status.availableBytes].every(value =>
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0) ||
+      status.storageLimit !== (status.tier === "free" ? 100_000_000 : 50_000_000_000)) {
+    throw new WorkspaceFileError(503, "Project storage returned an invalid allowance.");
+  }
+  return status as { tier: "free" | "pro"; storageUsed: number; storageLimit: number; availableBytes: number };
 }
 
 export const workspaceFileBytes = async (root: string): Promise<number> => {

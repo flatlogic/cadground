@@ -4,7 +4,7 @@ import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PointCloudTransform } from "../clouds/loadPointCloud";
 import { createDemoPointCloud } from "../clouds/demoCloud";
-import { ADDITIONAL_DEMO_SCENES, DEMO_SCENES, type DemoSceneDefinition } from "../demoScenes";
+import { ADDITIONAL_DEMO_SCENES, DEMO_SCENES, demoSceneById, type DemoSceneDefinition } from "../demoScenes";
 import { convertPointCloud } from "../conversion/convertPointCloud";
 import type { PointCloudConversionCatalogEntry, PointCloudConversionManifest, PointCloudConversionResult } from "../conversion/types";
 import type { BrowserSceneSource } from "../bridge/protocol";
@@ -131,7 +131,7 @@ export const prepareProjectDemo = async (
   demo: DemoSceneDefinition,
   deployedLibraryRoot = "/opt/cadground/scenes",
 ): Promise<PreparedProjectDemo> => {
-  if (!DEMO_SCENES.includes(demo) && !ADDITIONAL_DEMO_SCENES.includes(demo)) {
+  if (!DEMO_SCENES.includes(demo) && !ADDITIONAL_DEMO_SCENES.includes(demo) && demoSceneById(demo.id) !== demo) {
     throw new WorkspaceFileError(400, "Choose one of the available demo scenes.");
   }
   await resolveWorkspacePath(root, "project/files");

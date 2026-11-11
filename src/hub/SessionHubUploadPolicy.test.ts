@@ -64,6 +64,16 @@ describe("Free upload restrictions", () => {
     expect(header.readBigUInt64LE(247)).toBe(86_528_198n);
   });
 
+  it.each(["report.doc", "report.docx", "brand.dotx", "report.odt", "brand.ott", "report.rtf"])("accepts the report template %s on Free", async (name) => {
+    await start();
+    const response = await fetch(`${hub.origin}/project-files`, {
+      method: "POST", headers: { "X-CADground-Filename": name }, body: "report template fixture",
+    });
+    expect(response.status).toBe(201);
+    const download = await fetch(`${hub.origin}/project-files/content?path=files/${name}`);
+    expect(await download.text()).toBe("report template fixture");
+  });
+
   it("keeps PDF attachments and native PLY scenes working on Free", async () => {
     await start();
     for (const [name, body] of [["brief.pdf", "%PDF-1.7"], ["test.ply", "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n1 2 3\n"]]) {

@@ -1,6 +1,6 @@
 import { appendChatFileReferences } from "../chatAttachments";
 import { isModelFile, isProjectModelPath, runtimeUploadPolicy, uploadRejection, UploadPolicyError, MAX_PROJECT_FILE_BYTES, MAX_CHAT_ATTACHMENTS, MAX_CHAT_IMAGE_BYTES, FREE_PROJECT_STORAGE_BYTES } from "../uploadPolicy";
-import { workspaceFileBytes } from "./workspaceFiles";
+import { hostedStorageRequest, hostedStorageStatus, workspaceFileBytes } from "./workspaceFiles";
 import { CODEX_MODEL_CATALOG_ARGS } from "../codex/modelCatalog";
 import { codexInvocation } from "../codex/localMode";
 import { createHash, randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
@@ -517,6 +517,7 @@ export class SessionHub {
   private readonly demoLibraryRoot: string;
   private readonly uploadPolicy = runtimeUploadPolicy(process.env);
   private reservedUploadBytes = 0;
+  private readonly storageSocket = process.env.CADGROUND_STORAGE_SOCKET;
   private uploadStorageRevision = 0;
 
   constructor(
@@ -5591,6 +5592,14 @@ export class SessionHub {
                 (await readdir(this.projectOutputsRoot)).length > 0) {
               throw new WorkspaceFileError(409, "This project already contains work. Its files were not overwritten.");
             }
+            if (this.storageSocket) {
+              await hostedStorageRequest(this.storageSocket, { action: "demo", demoId: demo.id, workspace: this.workspaceId });
+              const prepared = await readProjectDemo(this.workspaceStateRoot!);
+              if (!prepared) {
+                throw new Error("The supplied sample was not initialized.");
+              }
+              return prepared;
+            }
             return prepareProjectDemo(this.workspaceStateRoot!, this.publicAssetRoot, demo, this.demoLibraryRoot);
           })();
           try {
@@ -6664,10 +6673,12 @@ export class SessionHub {
       }
       this.sendJson(response, 404, { ok: false, error: "Not found." });
     } catch (error) {
-      this.sendJson(response, error instanceof ChatSubmissionConflict ? 409 : error instanceof UploadPolicyError || error instanceof WorkspaceFileError ? error.status : 503, {
+      const storageFull = (error as NodeJS.ErrnoException).code === "EDQUOT";
+      this.sendJson(response, storageFull ? 413 : error instanceof ChatSubmissionConflict ? 409 : error instanceof UploadPolicyError || error instanceof WorkspaceFileError ? error.status : 503, {
         ok: false,
         error:
-          error instanceof Error ? error.message : "Session hub request failed.",
+          storageFull ? "Your project file storage allowance is full. Delete project files to free space."
+            : error instanceof Error ? error.message : "Session hub request failed.",
       });
     }
   }
@@ -7471,23 +7482,32 @@ export class SessionHub {
   private async reserveUploadStorage(request: IncomingMessage): Promise<{ limiter: Transform; release: () => void }> {
     let maximum = Infinity;
     let reserved = 0;
-    if (this.uploadPolicy.tier === "free") {
+    let allowance = "Free project's 100 MB";
+    if (this.storageSocket || this.uploadPolicy.tier === "free") {
       // Retry if an upload finished or reserved space while files were counted.
       // A finished upload must be counted on disk before its reservation is gone.
       let used: number;
       let revision: number;
+      let limit = FREE_PROJECT_STORAGE_BYTES;
       do {
         revision = this.uploadStorageRevision;
-        used = await workspaceFileBytes(this.projectRoot) + await workspaceFileBytes(this.cloudRoot);
+        if (this.storageSocket) {
+          const status = await hostedStorageStatus(this.storageSocket);
+          used = status.storageUsed;
+          limit = status.storageLimit;
+          allowance = status.tier === "free" ? "Free project's 100 MB" : "Pro organization's 50 GB";
+        } else {
+          used = await workspaceFileBytes(this.projectRoot) + await workspaceFileBytes(this.cloudRoot);
+        }
       } while (revision !== this.uploadStorageRevision);
-      const available = Math.max(0, FREE_PROJECT_STORAGE_BYTES - used - this.reservedUploadBytes);
+      const available = Math.max(0, limit - used - this.reservedUploadBytes);
       const length = request.headers["content-length"];
       maximum = length === undefined ? available : Number(length);
       if (!Number.isSafeInteger(maximum) || maximum < 0) {
         throw new WorkspaceFileError(400, "Invalid upload size.");
       }
       if (maximum > available || (maximum === 0 && length === undefined)) {
-        throw new WorkspaceFileError(413, "Your Free project's 100 MB storage allowance is full. Delete project files or upgrade to Pro.");
+        throw new WorkspaceFileError(413, `Your ${allowance} storage allowance is full. Delete project files to free space.`);
       }
       reserved = maximum;
       this.reservedUploadBytes += reserved;
@@ -7498,7 +7518,7 @@ export class SessionHub {
       transform(chunk: Buffer, _encoding, callback) {
         received += chunk.length;
         if (received > maximum) {
-          callback(new WorkspaceFileError(413, "This upload exceeds your Free project's available storage. Free includes 100 MB."));
+          callback(new WorkspaceFileError(413, `This upload exceeds your ${allowance} storage allowance. Delete project files to free space.`));
           return;
         }
         callback(null, chunk);
