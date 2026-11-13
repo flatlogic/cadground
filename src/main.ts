@@ -350,6 +350,15 @@ void startWorkspace(root).catch((error: unknown) => {
   detail.textContent =
     error instanceof Error ? error.message : "Workspace startup failed.";
   card.append(heading, detail);
+  if (detail.textContent.toLowerCase().includes("webgl")) {
+    const help = document.createElement("a");
+    help.href = "https://github.com/flatlogic/cadground/blob/master/docs/graphics-troubleshooting.md";
+    help.target = "_blank";
+    help.rel = "noopener noreferrer";
+    help.textContent = "Graphics setup and troubleshooting";
+    help.setAttribute("aria-label", "Graphics setup and troubleshooting (opens in a new tab)");
+    card.append(help);
+  }
   message.append(card);
   root.replaceChildren(message);
 });
