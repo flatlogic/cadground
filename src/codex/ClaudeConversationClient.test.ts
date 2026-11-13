@@ -189,7 +189,7 @@ describe("Claude native chat", () => {
     expect(received).toContainEqual({ behavior: "deny", message: "The user declined this action." });
   });
 
-  it("includes image attachments in the Claude input without exposing API credentials", async () => {
+  it("includes images and preserves native provider settings without saving credentials in chat history", async () => {
     const path = join(directory, "image.png");
     await writeFile(path, "fixture image");
     const thread = await service.startThread();
@@ -197,8 +197,8 @@ describe("Claude native chat", () => {
     await completed();
     expect(received[0]).toMatchObject({ message: { content: [ { type: "text", text: "Look" }, { type: "image", source: { type: "base64", media_type: "image/png" } } ] } });
     const env = localEnvironment({ ...process.env, ANTHROPIC_API_KEY: "secret", ANTHROPIC_AUTH_TOKEN: "secret", CLAUDE_CODE_OAUTH_TOKEN: "secret", ANTHROPIC_BASE_URL: "https://wrong.invalid", CLAUDE_CODE_USE_BEDROCK: "1" });
-    expect(Object.keys(env).some((key) => key.startsWith("ANTHROPIC_") || key === "CLAUDE_CODE_OAUTH_TOKEN" || key === "CLAUDE_CODE_USE_BEDROCK")).toBe(false);
-    expect(claudeOptions(env, directory)).toMatchObject({ settingSources: ["user", "project", "local"], strictMcpConfig: true });
+    expect(env).toMatchObject({ ANTHROPIC_API_KEY: "secret", ANTHROPIC_AUTH_TOKEN: "secret", CLAUDE_CODE_OAUTH_TOKEN: "secret", ANTHROPIC_BASE_URL: "https://wrong.invalid", CLAUDE_CODE_USE_BEDROCK: "1" });
+    expect(claudeOptions(env, directory)).toMatchObject({ env, settingSources: ["user", "project", "local"], strictMcpConfig: true });
     expect(claudeOptions(env, directory)).not.toHaveProperty("settings.forceLoginMethod");
     expect(await readFile(join(directory, "claude", "demo", "conversations.json"), "utf8")).not.toContain("secret");
   });

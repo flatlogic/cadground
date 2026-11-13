@@ -9,7 +9,7 @@ import { runtimeUploadPolicy } from "../uploadPolicy";
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe("local subscription mode", () => {
+describe("local harness mode", () => {
   it("keeps packaged application data and optional tools outside the installation", () => {
     const directory = resolve("package data");
     expect(localEnvironment({ CADGROUND_DATA_DIR: directory, CADGROUND_LOCAL_RECONSTRUCTION_PYTHON: "custom-python" })).toMatchObject({
@@ -32,17 +32,18 @@ describe("local subscription mode", () => {
     });
   });
 
-  it("does not inherit cloud billing, API credentials, converters or desktop internals", () => {
+  it("preserves native provider settings while resetting CADground cloud settings and desktop internals", () => {
     const env = localEnvironment({ Path: "test-path", SystemRoot: "C:/Windows", SystemDrive: "C:", ProgramData: "C:/ProgramData", CODEX_HOME: "C:/Codex home",
       OPENAI_API_KEY: "api-key", OPENAI_BASE_URL: "https://proxy.invalid", PROJECT_UUID: "cloud-project",
       CADGROUND_FREE_ORGANIZATION_ID: "org", CADGROUND_CONVERTER_URL: "https://converter.invalid",
       CADGROUND_TASK_GATEWAY_ORIGIN: "https://gateway.invalid", CADGROUND_BROWSER_MODE: "managed",
-      CODEX_THREAD_ID: "desktop-thread", CADGROUND_CODEX_COMMAND: "hosted-codex", HTTP_PROXY: "http://proxy.invalid",
+      CODEX_THREAD_ID: "desktop-thread", CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "desktop", CADGROUND_CODEX_COMMAND: "hosted-codex", HTTP_PROXY: "http://proxy.invalid",
       CADGROUND_LOCAL_UI_PORT: "5273", CADGROUND_LOCAL_HUB_PORT: "5274" });
     expect(env).toMatchObject({ Path: "test-path", SystemRoot: "C:/Windows", SystemDrive: "C:", ProgramData: "C:/ProgramData", CODEX_HOME: "C:/Codex home",
-      CADGROUND_BROWSER_MODE: "user", CADGROUND_UI_PORT: "5273", CADGROUND_HUB_PORT: "5274" });
-    for (const key of ["OPENAI_API_KEY", "OPENAI_BASE_URL", "PROJECT_UUID", "CADGROUND_FREE_ORGANIZATION_ID",
-      "CADGROUND_CONVERTER_URL", "CADGROUND_TASK_GATEWAY_ORIGIN", "CODEX_THREAD_ID", "HTTP_PROXY", "CADGROUND_CODEX_COMMAND"]) {
+      CADGROUND_BROWSER_MODE: "user", CADGROUND_UI_PORT: "5273", CADGROUND_HUB_PORT: "5274",
+      OPENAI_API_KEY: "api-key", OPENAI_BASE_URL: "https://proxy.invalid", PROJECT_UUID: "cloud-project", HTTP_PROXY: "http://proxy.invalid" });
+    for (const key of ["CADGROUND_FREE_ORGANIZATION_ID", "CADGROUND_CONVERTER_URL", "CADGROUND_TASK_GATEWAY_ORIGIN",
+      "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "CADGROUND_CODEX_COMMAND"]) {
       expect(env).not.toHaveProperty(key);
     }
     expect(Object.values(env)).not.toContain(undefined);

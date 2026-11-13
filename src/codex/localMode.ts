@@ -6,14 +6,16 @@ import { nodeScriptArgs } from "../nodeRuntime";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-// Keep host OS settings, but never inherit hosted credentials, billing, proxies,
-// Codex desktop internals or remote conversion endpoints into this runtime.
+// Native harness configuration can reference arbitrary environment variables.
+// Reset CADground deployment settings and parent Codex session internals only.
 export function localEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const dataDirectory = source.CADGROUND_DATA_DIR ? resolve(source.CADGROUND_DATA_DIR) : undefined;
   const env: NodeJS.ProcessEnv = {};
-  const allowed = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|PROGRAMDATA|ALLUSERSPROFILE|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|WINDIR|COMSPEC|HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|LANG|LC_.*|SHELL|TERM|USER|USERNAME|DISPLAY|WAYLAND_DISPLAY|XDG_.*|DBUS_SESSION_BUS_ADDRESS|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/i;
+  const applicationSettings = /^(CADGROUND_|CODEX_THREAD_ID$|CODEX_INTERNAL_|CODEX_DESKTOP_)/i;
   for (const [key, value] of Object.entries(source)) {
-    if (allowed.test(key)) env[key] = value;
+    if (!applicationSettings.test(key)) {
+      env[key] = value;
+    }
   }
   const local: NodeJS.ProcessEnv = {
     ...env,

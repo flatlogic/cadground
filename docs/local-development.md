@@ -10,6 +10,10 @@ The browser displaying the 3D scene needs working WebGL2. For graphics errors, e
 
 Codex and Claude Code install with the npm dependencies. Use their native provider configuration. For interactive login, run `npm run local:login` for Codex or `npm run local:login -- --provider claude` for Claude. Opening a project leaves chat closed. Open the Chat panel to start the selected harness.
 
+CADground preserves your harness's environment variables, including API keys, provider endpoints, proxies and custom variables referenced by its configuration. Start CADground from the same terminal environment where the harness works. CADground's own Cloud deployment settings are reset for local use.
+
+If chat reports **“Missing environment variable”**, check the variable named by your provider configuration. For example, an AppWizzy-configured Codex provider may use `PROJECT_UUID`; CADground itself does not require it. Earlier CADground versions removed these variables during local startup. Update CADground and restart its server to apply the fix; refreshing the browser alone does not restart the agent's environment.
+
 Leave **Model → Automatic (recommended)** selected to start chatting. CADground reads the harness's model list and uses an available configured or recommended default. Old saved selections that are no longer listed return to Automatic. The dropdown shows discovered models; **Advanced: custom model…** is available for a deployment ID that the harness does not list. Thinking effort follows the selected model's supported options.
 
 If Codex rejects an automatically chosen model before producing output or using tools, CADground refreshes the list and retries once with another listed model in the same account. The chat shows the replacement model. Explicit model choices, authentication/network failures and tasks that have already started work are not retried automatically. Provider errors remain available in Details.
