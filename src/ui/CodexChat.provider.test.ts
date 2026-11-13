@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexChat } from "./CodexChat";
 import type { CodexStreamEvent, CodexThread, CodexTurn } from "../codex/types";
+import { hostedChatModels } from "../codex/chatProviders";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -21,6 +22,53 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="launcher"></div><div id="panel"></div>';
 });
 afterEach(() => { chat.dispose(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+describe("hosted plan model selection", () => {
+  const access = () => chat as unknown as { settingsKey(): string; loadModelOptions(): Promise<void>; selectedSettings(): unknown };
+
+  beforeEach(() => {
+    vi.stubEnv("CADGROUND_LOCAL_MODE", "");
+  });
+
+  it("shows Astra disabled with an upgrade hint on Free and uses Sol automatically", async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ ok: true,
+      ...hostedChatModels({ CADGROUND_FREE_ORGANIZATION_ID: "free-org" }), data: [] }) } as Response);
+    chat = create();
+    chat.open();
+    await access().loadModelOptions();
+    const select = document.querySelector<HTMLSelectElement>("#codex-chat-model")!;
+    expect([...select.options].map(option => [option.text, option.disabled])).toEqual([
+      ["Automatic (recommended)", false], ["Sol 6.1", false], ["Astra 6 — Upgrade to Pro", true],
+    ]);
+    expect(access().selectedSettings()).toEqual({ modelMode: "auto" });
+    expect(document.querySelector("#codex-chat-model-status")!.textContent).toBe("Automatic uses Sol 6.1.");
+  });
+
+  it("allows both models on Pro and resets a remembered Astra selection when the plan becomes Free", async () => {
+    let catalog = hostedChatModels({});
+    vi.mocked(fetch).mockImplementation(async () => ({ ok: true, json: async () => ({ ok: true, ...catalog, data: [] }) } as Response));
+    chat = create();
+    chat.open();
+    await access().loadModelOptions();
+    const select = document.querySelector<HTMLSelectElement>("#codex-chat-model")!;
+    expect([...select.options].map(option => [option.text, option.disabled])).toEqual([
+      ["Automatic (recommended)", false], ["Astra 6", false], ["Sol 6.1", false],
+    ]);
+    expect(document.querySelector("#codex-chat-model-status")!.textContent).toBe("Automatic uses Astra 6.");
+    for (const model of ["gpt-6.1-sol", "gpt-6-astra"]) {
+      select.value = model;
+      select.dispatchEvent(new Event("change"));
+      await access().loadModelOptions();
+      expect(access().selectedSettings()).toEqual({ model });
+    }
+    catalog = hostedChatModels({ CADGROUND_FREE_ORGANIZATION_ID: "free-org" });
+    await access().loadModelOptions();
+    expect(access().selectedSettings()).toEqual({ modelMode: "auto" });
+    expect(JSON.parse(window.localStorage.getItem(access().settingsKey())!)).toEqual({ modelMode: "auto" });
+    expect(select.querySelector<HTMLOptionElement>('[value="gpt-6-astra"]')!.disabled).toBe(true);
+    expect(document.querySelector("#codex-chat-model-status")!.textContent).toContain("Switched to Automatic");
+  });
+});
 
 describe("local AI provider selection", () => {
   const models = { ok: true, data: [], defaultModel: "recommended", model: "recommended", efforts: ["medium"],

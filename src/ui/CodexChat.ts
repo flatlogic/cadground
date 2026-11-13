@@ -979,10 +979,14 @@ export class CodexChat {
       const preference = latest ? JSON.parse(latest) as ChatSettings : settings;
       const select = this.element<HTMLSelectElement>("#codex-chat-model");
       select.replaceChildren(new Option("Automatic (recommended)", ""),
-        ...options.models.map(model => new Option(model.name, model.value)),
+        ...options.models.map(model => {
+          const option = new Option(model.disabledReason ? `${model.name} — ${model.disabledReason}` : model.name, model.value);
+          option.disabled = Boolean(model.disabledReason);
+          return option;
+        }),
         ...(import.meta.env.CADGROUND_LOCAL_MODE === "1" ? [new Option("Advanced: custom model…", "__custom__")] : []));
       const custom = import.meta.env.CADGROUND_LOCAL_MODE === "1" && preference.modelMode === "custom";
-      const available = options.models.some(model => model.value === preference.model);
+      const available = options.models.some(model => model.value === preference.model && !model.disabledReason);
       const stale = preference.modelMode !== "auto" && preference.model && !custom && !available;
       select.value = custom ? "__custom__" : preference.modelMode !== "auto" && available ? preference.model! : "";
       this.element<HTMLInputElement>("#codex-chat-custom-model").value = custom ? preference.model ?? "" : "";

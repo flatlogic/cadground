@@ -150,7 +150,10 @@ describe("SessionHub Codex screenshots", () => {
     vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "test-free-organization");
     const options = await (await fetch(`${hub!.origin}/codex/models?scene=demo`)).json();
     expect(options.defaultModel).toBe("gpt-6.1-sol");
-    expect(options.models.map((model: { value: string }) => model.value)).toEqual(["gpt-6.1-sol"]);
+    expect(options.models).toEqual([
+      { value: "gpt-6.1-sol", name: "Sol 6.1" },
+      { value: "gpt-6-astra", name: "Astra 6", disabledReason: "Upgrade to Pro" },
+    ]);
     const rejected = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
       method: "POST", body: JSON.stringify({ message: "Inspect", model: "gpt-6-astra" }),
     });
@@ -166,7 +169,10 @@ describe("SessionHub Codex screenshots", () => {
     vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "");
     const options = await (await fetch(`${hub!.origin}/codex/models?scene=demo`)).json();
     expect(options.defaultModel).toBe("gpt-6-astra");
-    expect(options.models.map((model: { value: string }) => model.value)).toEqual(["gpt-6-astra", "gpt-6.1-sol"]);
+    expect(options.models).toEqual([
+      { value: "gpt-6-astra", name: "Astra 6" },
+      { value: "gpt-6.1-sol", name: "Sol 6.1" },
+    ]);
   });
 
   it("resolves an uploaded screenshot inside the project for the agent", async () => {

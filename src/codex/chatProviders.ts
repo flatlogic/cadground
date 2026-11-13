@@ -22,7 +22,7 @@ export interface ChatSettings {
 export interface ChatModelOptions extends ChatSettings {
   defaultModel?: string;
   warning?: string;
-  models: Array<{ value: string; name: string; efforts?: string[]; defaultEffort?: string }>;
+  models: Array<{ value: string; name: string; disabledReason?: string; efforts?: string[]; defaultEffort?: string }>;
   efforts: string[];
 }
 
@@ -30,7 +30,7 @@ export function hostedChatModels(env: Record<string, string | undefined>): ChatM
   const free = Boolean(env.CADGROUND_FREE_ORGANIZATION_ID);
   const sol = { value: "gpt-6.1-sol", name: "Sol 6.1" };
   const astra = { value: "gpt-6-astra", name: "Astra 6" };
-  const models = free ? [sol] : [astra, sol];
+  const models = free ? [sol, { ...astra, disabledReason: "Upgrade to Pro" }] : [astra, sol];
   const defaultModel = free ? sol.value : astra.value;
   return { model: defaultModel, defaultModel, models, efforts: [] };
 }
