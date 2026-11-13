@@ -120,6 +120,8 @@ npm start
 
 Open **http://127.0.0.1:5173/** in a WebGL2-capable browser. Select **Roof inspection** or **Scaniverse room**, then **Use this demo**. The first installation downloads npm dependencies. Both examples ship in ordinary Git and work offline after installation. You can use the editor and an external MCP client before configuring built-in AI.
 
+Seeing **“Error creating WebGL context”**? Follow [graphics troubleshooting](docs/graphics-troubleshooting.md) for browser settings, virtual machines, remote desktops and software rendering. The browser displaying the scene needs working WebGL2, including when that browser runs inside a VM.
+
 Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npm start` again and open the existing project to continue. Local projects and outputs are under `.local/projects/` by default.
 
 Follow the [first-measurement walkthrough](docs/first-measurement.md) for a complete example with an inspection picture, measured endpoints and a saved result. It also covers common setup problems.

@@ -22,6 +22,10 @@ On Windows, use a path such as `C:/Downloads/cadground-0.2.1.tgz`.
 The command opens http://127.0.0.1:5173/ in your browser. Keep the browser open for
 scene operations and use Ctrl+C in the terminal to stop the server.
 
+The browser needs working WebGL2. If the launcher opens but a scene fails with
+“Error creating WebGL context”, follow [graphics troubleshooting](graphics-troubleshooting.md)
+for browser settings, virtual machines and software rendering.
+
 After the package is published to npm, the intended quick start is
 `npx cadground@latest`. A permanent installation will use
 `npm install --global cadground`, followed by `cadground`.

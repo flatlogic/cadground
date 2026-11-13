@@ -61,6 +61,7 @@ Stop the server with Ctrl+C. Run `npm start` again and choose the saved project 
 | --- | --- |
 | Install or startup fails on an older Node version | Run `node --version`; use Node.js 24, then run `npm ci` again. Keep development dependencies installed. |
 | The local URL is unavailable, or the port is occupied | Keep `npm start` running and read its error output. Use the [port settings](local-development.md) if 5173 or 5174 is already used. |
+| The launcher loads, but opening a scene says “Error creating WebGL context” | Check WebGL2 in the browser displaying the scene. Follow [graphics troubleshooting](graphics-troubleshooting.md), including the VM and remote-desktop instructions. |
 | The agent cannot start its MCP server | Use absolute paths for `scripts/mcp.mjs` and, if needed, the Node 24 executable. On Windows, use `C:/...` or escaped backslashes in JSON. Run the server in the same OS environment as CADground. |
 | The agent sees another project or no connected browser | Open the editor tab; select the exact project ID from its URL. Match the hub port and project-directory settings between the editor and the MCP process. |
 | The picture is empty although the browser shows the roof | The agent camera and overview camera are independent. Ask the agent to frame the source bounds or inspect `get_user_viewpoint` before taking another picture. |

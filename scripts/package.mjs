@@ -71,6 +71,7 @@ const files = [
   "requirements-poisson.txt", "requirements-reconstruction.txt", "src/codex/models.json",
   "third-party/openai-codex/LICENSE", "third-party/openai-codex/NOTICE", "src/design-system/assets/Inter-LICENSE.txt",
   "docs/local-development.md", "docs/repository-development.md", "docs/first-measurement.md", "docs/npm-package.md",
+  "docs/graphics-troubleshooting.md",
   "docs/examples/first-measurement.json", "docs/media/roof-inspection.png", "docs/media/measurement-view.png",
   "docs/media/first-measurement.gif", "docs/media/first-measurement.mp4",
   "scripts/bspline-surface-fit.py", "scripts/fixed-topology-fit.py", "scripts/minimum-obb.py",

@@ -4,6 +4,8 @@ This guide covers a source clone. For the ready-built application, see [the npm 
 
 Start the editor with `npm start`. Its UI listens on 127.0.0.1:5173 and its Node server on 127.0.0.1:5174. Set `CADGROUND_LOCAL_UI_PORT` and `CADGROUND_LOCAL_HUB_PORT` to different available ports if needed. Use the same hub port for the external MCP server. Set `CADGROUND_LOCAL_PROJECTS` for both processes to move project files to another directory. The default is `.local/projects` in the clone. Stop the server before moving saved projects.
 
+The browser displaying the 3D scene needs working WebGL2. For graphics errors, embedded browsers or a VM without GPU acceleration, see [graphics troubleshooting](graphics-troubleshooting.md). That guide also covers software rendering and using a local browser with a remote server.
+
 ## Built-in chat
 
 Codex and Claude Code install with the npm dependencies. Use their native provider configuration. For interactive login, run `npm run local:login` for Codex or `npm run local:login -- --provider claude` for Claude. Opening a project leaves chat closed. Open the Chat panel to start the selected harness.
