@@ -61,7 +61,7 @@ const makeChat = () => {
     setInterval, clearInterval, clearTimeout, removeEventListener: vi.fn(),
   });
   const elements = new Map<string, ElementStub>();
-  for (const id of ["connection", "progress", "progress-label", "input", "send", "attach", "stop", "voice", "voice-finish", "voice-cancel", "voice-status", "hint", "archive", "messages", "title", "subtitle"]) {
+  for (const id of ["connection", "progress", "progress-label", "input", "suggestions", "send", "attach", "stop", "voice", "voice-finish", "voice-cancel", "voice-status", "hint", "archive", "messages", "title", "subtitle"]) {
     elements.set(`#codex-chat-${id}`, new ElementStub());
   }
   const shell = new ElementStub();

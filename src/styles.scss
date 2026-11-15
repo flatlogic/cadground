@@ -2930,6 +2930,25 @@ details p {
   box-shadow: var(--cg-focus);
 }
 
+.codex-chat-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cg-space-2);
+  padding: var(--cg-space-3) var(--cg-space-3) 0;
+
+  button {
+    font-size: var(--cg-text-meta);
+  }
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.codex-chat-composer:has(textarea:not(:placeholder-shown)) .codex-chat-suggestions {
+  display: none;
+}
+
 .codex-chat-composer-images {
   display: flex;
   gap: 0.6rem;

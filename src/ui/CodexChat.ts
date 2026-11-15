@@ -101,6 +101,20 @@ interface VoiceRecording {
 }
 
 const THREAD_REFRESH_DELAY_MS = 250;
+const PROMPT_SUGGESTIONS = [
+  {
+    label: "Measure height",
+    prompt: "Measure the height of the main room or structure in this scan. Show where you measured.",
+  },
+  {
+    label: "Create a floor plan",
+    prompt: "Create a floor plan of this space with the main dimensions.",
+  },
+  {
+    label: "Prepare a report",
+    prompt: "Prepare a report about this scan with key measurements and annotated screenshots.",
+  },
+];
 const CHAT_IMAGE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -289,6 +303,9 @@ export class CodexChat {
           </div>
           <div id="codex-chat-requests" class="codex-chat-requests"></div>
           <form id="codex-chat-composer" class="codex-chat-composer">
+            <div id="codex-chat-suggestions" class="codex-chat-suggestions" role="group" aria-label="Suggested prompts">
+              ${PROMPT_SUGGESTIONS.map((suggestion, index) => `<button type="button" data-codex-prompt="${index}">${suggestion.label}</button>`).join("")}
+            </div>
             <div id="codex-chat-images" class="codex-chat-composer-images" aria-label="Files attached to this message" hidden></div>
             <textarea
               id="codex-chat-input"
@@ -370,6 +387,12 @@ export class CodexChat {
     this.element("#codex-chat-new").addEventListener("click", () => {
       this.renderNewThread();
       this.input().focus();
+    });
+    this.shell.querySelectorAll<HTMLButtonElement>("[data-codex-prompt]").forEach((button) => {
+      button.addEventListener("click", () => {
+        this.input().value = PROMPT_SUGGESTIONS[Number(button.dataset.codexPrompt)]!.prompt;
+        this.input().focus();
+      });
     });
     this.element("#codex-chat-refresh").addEventListener("click", () => {
       void this.loadThreads();
@@ -766,6 +789,7 @@ export class CodexChat {
     }
     this.renderThreads();
     this.element("#codex-chat-archive").hidden = false;
+    this.element("#codex-chat-suggestions").hidden = true;
     if (showLoading) {
       this.element("#codex-chat-messages").replaceChildren(
         this.emptyMessage("Loading conversation…"),
@@ -2150,6 +2174,7 @@ export class CodexChat {
       (attachment) => attachment.status === "failed",
     );
     const blocked = running || stopping || this.uploadingPointCloud || this.startingTurn;
+    this.element("#codex-chat-suggestions").hidden = Boolean(this.activeThreadId) || blocked || Boolean(this.voice);
     const providerSelect = this.shell.querySelector<HTMLSelectElement>("#codex-chat-provider");
     if (providerSelect) providerSelect.disabled = blocked || Boolean(this.voice) || this.threads.some((thread) => thread.status.type === "active");
     this.input().disabled = blocked;
