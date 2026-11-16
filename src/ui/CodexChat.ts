@@ -103,15 +103,15 @@ interface VoiceRecording {
 const THREAD_REFRESH_DELAY_MS = 250;
 const PROMPT_SUGGESTIONS = [
   {
-    label: "Calculate floor area",
+    label: "Calculate floor area (IPMS 4.2)",
     prompt: "Calculate the floor area covered by this scan using the IPMS 4.2 measurement basis in IPMS: All Buildings (2023). Measure to finished wall surfaces, excluding walls and columns. Show the measurement boundaries and a room-by-room area schedule with a total in m² and ft². State inclusions, exclusions, assumptions and gaps in scan coverage.",
   },
   {
-    label: "Create a floor plan",
+    label: "Create a floor plan (ISO 7519)",
     prompt: "Create an as-built floor plan from this scan using ISO 7519:2025 drawing presentation conventions. Include wall outlines, doors and windows, room labels, measured dimensions, a scale bar and a legend. Distinguish measured geometry from inferred geometry and mark areas missing from the scan. State any drawing requirements that could not be verified.",
   },
   {
-    label: "Prepare a survey report",
+    label: "Prepare a survey report (RICS)",
     prompt: "Draft a measured survey report for this scan using the report guidance in RICS Measured surveys of land, buildings and utilities, 3rd edition, section 8.7. Include scope, source files, available survey metadata, measurement methods and results, annotated views, accuracy evidence and coverage gaps. Identify assumptions and missing information.",
   },
 ];
