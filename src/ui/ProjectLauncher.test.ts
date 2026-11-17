@@ -18,6 +18,7 @@ class ElementStub {
   files: File[] = [];
   dataset: Record<string, string> = {};
   children: ElementStub[] = [];
+  parentElement: ElementStub | null = null;
   attributes = new Map<string, string>();
   listeners = new Map<string, (event: Event) => void>();
   classList = { add: vi.fn(), remove: vi.fn(), toggle: vi.fn() };
@@ -60,13 +61,14 @@ const makeLauncher = (bound = true) => {
   for (const selector of [
     "#project-launcher-drop", "#project-launcher-choose-files", "#project-launcher-files",
     "#project-launcher-primary", "#project-launcher-form", "#project-launcher-demos",
-    "#project-launcher-open-demo", "#project-launcher-demo-confirm", "#project-launcher-selected-title",
+    "#project-launcher-open-demo", "#project-launcher-demo-confirm",
     "#project-launcher-selection", "#project-launcher-file-list", "#project-launcher-status",
     "#project-launcher-demo-status", "#project-launcher-create", "#project-launcher-recovery",
     "#project-launcher-name", "#project-launcher-formats", "#project-launcher-mode", "#project-launcher-model-mode",
   ]) { elements.set(selector, new ElementStub()); }
   const cards = [...DEMO_SCENES, ...ADDITIONAL_DEMO_SCENES].map(({ id }) => {
     const card = new ElementStub();
+    card.parentElement = new ElementStub();
     card.dataset.demoScene = id;
     elements.set(`[data-demo-scene="${id}"]`, card);
     return card;

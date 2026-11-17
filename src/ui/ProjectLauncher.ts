@@ -177,10 +177,9 @@ export class ProjectLauncher {
               `).join("")}</ul>
             </details>
             <div id="project-launcher-demo-confirm" class="project-launcher-demo-footer" hidden>
-              <div><span>Selected demo</span><strong id="project-launcher-selected-title"></strong></div>
-              <button id="project-launcher-open-demo" class="project-launcher-create" type="button">Use this demo ${this.icon("M5 12h14m-5-5 5 5-5 5")}</button>
+              <button id="project-launcher-open-demo" class="project-launcher-create" type="button">Continue with this scene ${this.icon("M5 12h14m-5-5 5 5-5 5")}</button>
+              <p id="project-launcher-demo-status" class="project-launcher-status" role="status" aria-live="polite"></p>
             </div>
-            <p id="project-launcher-demo-status" class="project-launcher-status" role="status" aria-live="polite"></p>
           </section>
           <a id="project-launcher-recovery" class="project-launcher-recovery" hidden>Open the saved project</a>
         </section>
@@ -190,7 +189,8 @@ export class ProjectLauncher {
 
   private demoCards(scenes: readonly DemoSceneDefinition[]): string {
     return scenes.map((scene) => `
-                <button class="project-launcher-demo-card" type="button" data-demo-scene="${scene.id}" aria-pressed="false">
+                <div class="project-launcher-demo-card">
+                <button class="project-launcher-demo-select" type="button" data-demo-scene="${scene.id}" aria-pressed="false">
                   <span class="project-launcher-demo-preview">
                     <img src="${appAssetUrl(scene.previewUrl)}" alt="Preview of ${scene.title}" width="640" height="360" />
                     <span class="project-launcher-demo-tag">${scene.category}</span>
@@ -201,6 +201,7 @@ export class ProjectLauncher {
                     <small>${scene.format}</small>
                   </span>
                 </button>
+                </div>
               `).join("");
   }
 
@@ -293,12 +294,17 @@ export class ProjectLauncher {
       "[data-demo-scene]",
     )) {
       const selected = card.dataset.demoScene === scene.id;
-      card.classList.toggle("is-selected", selected);
+      card.parentElement!.classList.toggle("is-selected", selected);
       card.setAttribute("aria-pressed", String(selected));
+      if (selected) {
+        card.parentElement!.append(this.element("#project-launcher-demo-confirm"));
+      }
     }
-    this.element("#project-launcher-demo-confirm").hidden = false;
-    this.element("#project-launcher-selected-title").textContent = scene.title;
+    const confirmation = this.element("#project-launcher-demo-confirm");
+    confirmation.hidden = false;
+    this.element("#project-launcher-open-demo").setAttribute("aria-label", `Continue with this scene: ${scene.title}`);
     this.setDemoStatus("");
+    confirmation.scrollIntoView({ block: "nearest" });
   }
 
   private files(): File[] {
