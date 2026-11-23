@@ -713,7 +713,7 @@ export class CadgroundApp {
           </nav>
 
           <aside id="scene-dock" class="scene-dock" aria-label="Objects" hidden>
-            <section class="panel inventory-panel" hidden>
+            <section class="panel inventory-panel">
               <div class="panel-heading">
                 <div>
                   <span class="eyebrow">Scene source of truth</span>

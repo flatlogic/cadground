@@ -1,6 +1,4 @@
-// Keep the controls for existing scene rendering and agent-created geometry,
-// but do not expose the inventory or manual geometry editors in the UI.
-.inventory-panel[hidden],
+// Keep the object inventory visible while hiding manual geometry editors.
 .tool-section[hidden] {
   display: none;
 }
