@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexConversationService } from "./CodexConversationService";
 import type { ChatSettings } from "./chatProviders";
@@ -94,6 +94,22 @@ async function finished() {
 }
 
 describe("local automatic model selection", () => {
+  it("uses the external Claude ACP connector inside the existing chat service", async () => {
+    await writeFile(join(directory, "chat.json"), JSON.stringify({ providers: {
+      claude: { command: process.execPath, args: [resolve("tests/acp-agent.fixture.mjs")] },
+    } }));
+    service = new CodexConversationService({ provider: "claude", cwd: directory, mcpRoot: process.cwd(),
+      workspaceId: "models", sceneId: "demo", sceneKey: "builtin:demo", projectRoot: directory,
+      taskStatePath: join(directory, "claude", "tasks.json"), launch: spawn });
+    service.subscribe(event => events.push(structuredClone(event)));
+    const { thread } = await send();
+    await vi.waitFor(() => expect(events.some(event => event.kind === "notification" && event.method === "turn/completed")).toBe(true));
+    const saved = await service.readThread(thread.id);
+    expect(saved.source).toBe("claude");
+    expect(saved.turns[0]).toMatchObject({ status: "completed", error: null });
+    expect(saved.turns[0]!.items).toContainEqual(expect.objectContaining({ type: "agentMessage", text: "Scene inspected." }));
+  });
+
   it("preserves a supported configured default and thinking effort", async () => {
     const client = create("configured");
     const thread = await client.startThread({ modelMode: "auto" });

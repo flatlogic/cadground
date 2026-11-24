@@ -89,7 +89,7 @@ for (const file of ["favicon.svg", "demo-previews/demo.webp", "demo-previews/gab
 const packageJson = {
   name: "cadground", version: manifest.version,
   description: "A 3D workspace for AI agents working with real-world scans. Inspect, measure and reconstruct in your browser.",
-  license: "Apache-2.0", author: "Optelos and Flatlogic", type: "module", engines: manifest.engines,
+  license: "GPL-3.0-only", author: "Optelos and Flatlogic", type: "module", engines: manifest.engines,
   bin: { cadground: "src/local/cli.js" },
   files: ["src", "scripts", "ui", "scenes", ".agents", "docs", "third-party", "requirements-*.txt", "llms-read-this.md", "AGENTS.md", "NOTICE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "CONTRIBUTING.md"],
   repository: { type: "git", url: "git+https://github.com/flatlogic/cadground.git" },

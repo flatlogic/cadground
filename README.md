@@ -1,6 +1,6 @@
 # CADground
 
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 [![Latest release](https://img.shields.io/badge/release-latest-blue)](https://github.com/flatlogic/cadground/releases/latest)
 [![Checks](https://github.com/flatlogic/cadground/actions/workflows/editor.yml/badge.svg?branch=master)](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
 [![Node.js 24](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)](#run-it-locally)
@@ -128,10 +128,10 @@ Follow the [first-measurement walkthrough](docs/first-measurement.md) for a comp
 
 ### Install the application package
 
-For internal testing, download `cadground-0.2.1.tgz` from [GitHub releases](https://github.com/flatlogic/cadground/releases), then install it:
+For internal testing, download and unzip the `npm-package` artifact from a successful [distribution check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml), then install its `.tgz` file. Replace `VERSION` with the downloaded archive's version:
 
 ```sh
-npm install --global /path/to/cadground-0.2.1.tgz
+npm install --global /path/to/cadground-VERSION.tgz
 cadground
 ```
 
@@ -158,7 +158,7 @@ Give your agent the repository URL and ask it to follow [AGENTS.md](AGENTS.md). 
 
 On Windows, use a path such as `C:/projects/cadground/scripts/mcp.mjs`. A graphical client with a different PATH may need the absolute Node 24 executable. The server starts from any working directory. In clients with a different configuration format, use the same command and argument.
 
-Try asking *“Find my open CADground project, take a picture, and measure the distance between two visible scan points. Tell me which points you measured and the units.”* The client can call `list_workspaces` and `select_workspace` to choose the project. Built-in chat also supports Codex, Claude Code, Kimi Code, OpenCode and Hermes Agent. [Local configuration](docs/local-development.md)
+Try asking *“Find my open CADground project, take a picture, and measure the distance between two visible scan points. Tell me which points you measured and the units.”* The client can call `list_workspaces` and `select_workspace` to choose the project. Built-in chat also supports Codex, Claude Code, Kimi Code, OpenCode and Hermes Agent. Codex installs with CADground; the other harnesses are optional, separate installations. [Local configuration](docs/local-development.md) · [Claude setup](#using-claude-special-treatment-included)
 
 ## Examples
 
@@ -170,8 +170,62 @@ Try asking *“Find my open CADground project, take a picture, and measure the d
 
 For the tower, download [cadground-transmission-tower-22-v1.zip](https://github.com/flatlogic/cadground/releases/download/v0.1.0/cadground-transmission-tower-22-v1.zip) (the unchanged survey asset from 0.1.0). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
 
+## Using Claude: special treatment included
+
+Since Anthropic loves to be treated differently, using Claude in CADground’s built-in chat requires a few additional setup steps. Think of it as the VIP entrance, except you assemble it yourself.
+
+Claude’s runtime uses Anthropic’s own license terms, so we keep it outside CADground’s standard installation. Follow the steps below to install the optional Claude connector, authenticate, and select Claude in CADground.
+
+After that, everything happens in CADground’s built-in chat, alongside your 3D scene. The installation ceremony is a one-time affair.
+
+1. In the same OS environment and terminal where you run CADground, install the separately maintained [Claude ACP connector](https://github.com/agentclientprotocol/claude-agent-acp). The version below is the tested connector version:
+
+   ```sh
+   npm install --global @agentclientprotocol/claude-agent-acp@0.110.1
+   claude-agent-acp --version
+   ```
+
+2. Sign in with your Claude subscription using the connector’s bundled CLI, and complete its browser login:
+
+   ```sh
+   claude-agent-acp --cli auth login
+   claude-agent-acp --cli auth status
+   ```
+
+   An existing Claude Code login in the same environment can be reused. For API-based access, configure the connector’s supported provider credentials instead; for example, set `ANTHROPIC_API_KEY` in the terminal that starts CADground. Subscription access and API usage have their own provider terms and charges. CADground does not require both.
+
+3. Restart CADground from that terminal, open a project, open **Chat**, and select **Claude Code**. Leave **Model → Automatic (recommended)** selected, then ask it to inspect or measure the scene. You can also choose Claude at startup:
+
+   ```sh
+   # From a source clone:
+   npm start -- --provider claude
+
+   # Or, for the installed CADground application:
+   cadground --provider claude
+   ```
+
+CADground speaks ACP to the external `claude-agent-acp` process, which connects to the scene through MCP. Neither the connector nor the Anthropic SDK is a CADground dependency. The separately installed connector brings its own Claude runtime and license terms. You do not need to install an Anthropic package inside the CADground repository.
+
+**If CADground cannot find the connector:** run `claude-agent-acp --version` in the terminal that starts the server. Windows and WSL have separate installations and logins; install in the one running Node. Native Windows Claude also needs [Git for Windows](https://git-scm.com/downloads/win); set `CLAUDE_CODE_GIT_BASH_PATH` if its runtime cannot find Git Bash. For a desktop launcher with a different PATH, use `npm root --global` to locate the installed connector and set an absolute Node executable and script path in `.local/chat.json` (source clone) or `~/CADground/chat.json` (installed application):
+
+```json
+{
+  "defaultProvider": "claude",
+  "providers": {
+    "claude": {
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/global/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"]
+    }
+  }
+}
+```
+
+On Windows, use forward-slash paths such as `C:/Program Files/nodejs/node.exe`. Restart the server after changing this file. If upgrading from the old bundled Claude integration, replace any `providers.claude.command` that points directly to `claude` with the ACP connector command (or remove it to use the default). Keep your project data and native Claude session directory: CADground retains its saved conversations and asks the connector to resume the existing session. If that native session has been deleted, the saved chat remains readable, but continuing requires a new conversation.
+
 ## Development and licensing
 
 Run `npm test` for the test suite, `npm run build` to type-check and build the frontend, and `npm run test:startup` to check local startup and MCP without model credentials. CI runs installation, build and startup checks on Linux, Windows and macOS; the full test suite runs on Linux. See the [local development guide](docs/local-development.md) for configurable ports, project storage, built-in AI and optional geometry tools. For fixes and suggestions, read [CONTRIBUTING.md](CONTRIBUTING.md). Release changes and upgrade instructions are in the [changelog](CHANGELOG.md).
 
-Copyright 2026 Optelos and Flatlogic. CADground-owned source is licensed under Apache 2.0. The font, model catalog, dependencies and example datasets carry their own terms. [License](LICENSE) · [Copyright and project attribution](NOTICE) · [Third-party notices and scene credits](THIRD_PARTY_NOTICES.md)
+Copyright 2026 Optelos and Flatlogic. CADground-owned source in this distribution is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). The font, model catalog, dependencies and example datasets carry their own terms. [License](LICENSE) · [Copyright and project attribution](NOTICE) · [Third-party notices and scene credits](THIRD_PARTY_NOTICES.md)
+
+You can use CADground for personal and commercial work. Your scans, measurements, CAD exports and reports do not become GPL merely through using CADground. When you distribute CADground or a covered derivative, you must comply with GPL-3.0, including providing recipients access to the corresponding source for the version you distribute. See [package source and redistribution](docs/npm-package.md#source-and-redistribution).

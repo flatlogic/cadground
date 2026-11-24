@@ -15,4 +15,4 @@ Maintainers apply accepted changes to the primary CADground source repository an
 
 The contribution record is append-only. A retry or later export does not repeat existing credit. Private commit messages and private repository links are not copied into public commits. You do not need access to the primary private repository.
 
-The repository uses Apache 2.0 for CADground-owned source. Preserve existing third-party notices and identify the source and terms of any assets you add. Contributions are submitted under the repository's applicable license.
+The repository uses the GNU General Public License, version 3 only (`GPL-3.0-only`), for CADground-owned source. Original code contributions are submitted under that license. Preserve existing third-party notices and identify the source and terms of any third-party code or assets you add.

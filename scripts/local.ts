@@ -2,9 +2,8 @@ import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { localEnvironment } from "../src/codex/localMode";
-import { claudeExecutable } from "../src/codex/claudeLocal";
 import { isChatProvider } from "../src/codex/chatProviders";
-import { readLocalChatConfig } from "../src/codex/localChatConfig";
+import { acpInvocation, CLAUDE_SETUP_HELP, localChatLaunch, readLocalChatConfig } from "../src/codex/localChatConfig";
 
 const root = resolve(import.meta.dirname, "..");
 const env = localEnvironment(process.env);
@@ -20,10 +19,13 @@ if (env.CADGROUND_UI_PORT === env.CADGROUND_HUB_PORT) throw new Error("UI and hu
 
 if (process.argv.includes("--login")) {
   if (provider !== "codex" && provider !== "claude") throw new Error(`Configure ${provider} with its native CLI. See docs/local-development.md.`);
-  const command = provider === "claude" ? claudeExecutable() : process.execPath;
-  const args = provider === "claude" ? ["auth", "login", "--claudeai"] : [resolve(root, "node_modules/@openai/codex/bin/codex.js"), "login"];
-  const child = spawn(command, args, { env, stdio: "inherit", windowsHide: true });
-  child.on("error", (error) => { console.error(error); process.exitCode = 1; });
+  const config = localChatLaunch(provider, env);
+  const invocation = provider === "claude" ? acpInvocation(provider, config) : {
+    command: process.execPath, args: [resolve(root, "node_modules/@openai/codex/bin/codex.js")], shell: false,
+  };
+  const args = [...invocation.args, ...(provider === "claude" ? ["--cli", "auth", "login"] : ["login"])];
+  const child = spawn(invocation.command, args, { env: { ...env, ...config.env }, stdio: "inherit", windowsHide: true, shell: invocation.shell });
+  child.on("error", (error) => { console.error(error); if (provider === "claude") console.error(CLAUDE_SETUP_HELP); process.exitCode = 1; });
   child.on("exit", (code) => { process.exitCode = code ?? 1; });
 } else {
   await mkdir(env.CADGROUND_WORKSPACE_ROOT!, { recursive: true });

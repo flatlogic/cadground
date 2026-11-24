@@ -4,8 +4,9 @@ Copyright 2026 Optelos and Flatlogic.
 CADground is a joint project by Optelos (https://optelos.com/)
 and Flatlogic (https://flatlogic.com/).
 
-CADground-owned source is licensed under the Apache License, Version 2.0.
-See LICENSE for the full terms.
+CADground-owned source in this distribution is licensed under the GNU General
+Public License, version 3 only (SPDX-License-Identifier: GPL-3.0-only).
+See LICENSE for the full terms. Later GPL versions are not automatically included.
 
 Third-party code, fonts, model catalogs and example datasets retain their
 respective copyright and license notices. See THIRD_PARTY_NOTICES.md.

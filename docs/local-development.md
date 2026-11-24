@@ -8,7 +8,7 @@ The browser displaying the 3D scene needs working WebGL2. For graphics errors, e
 
 ## Built-in chat
 
-Codex and Claude Code install with the npm dependencies. Use their native provider configuration. For interactive login, run `npm run local:login` for Codex or `npm run local:login -- --provider claude` for Claude. Opening a project leaves chat closed. Open the Chat panel to start the selected harness.
+Codex installs with the npm dependencies. Claude Code is an optional external ACP connector: follow the [Claude setup steps in the README](../README.md#using-claude-special-treatment-included). For interactive login, run `npm run local:login` for Codex or, after installing the connector, `npm run local:login -- --provider claude` for Claude. The latter runs the connector's `--cli auth login` command. Opening a project leaves chat closed. Open the Chat panel to start the selected harness.
 
 CADground preserves your harness's environment variables, including API keys, provider endpoints, proxies and custom variables referenced by its configuration. Start CADground from the same terminal environment where the harness works. CADground's own Cloud deployment settings are reset for local use.
 
@@ -32,7 +32,7 @@ Kimi Code, OpenCode and Hermes Agent are optional installations. Install the CLI
 }
 ```
 
-The optional file supports provider-specific `command`, `model`, `effort` and `env` fields. The three ACP adapters accept `args`. Restart CADground after editing this file. A desktop launcher may require an absolute executable path. Use the selected harness's own credentials or local inference configuration. Capabilities such as vision and tool calling depend on the harness and model. Chat reports launch or model errors when you use it.
+The optional file supports provider-specific `command`, `model`, `effort` and `env` fields. All four ACP integrations (Claude, Kimi, OpenCode and Hermes) accept `args`; Claude defaults to `claude-agent-acp` with no arguments. Restart CADground after editing this file. A desktop launcher may require an absolute executable path. Use the selected harness's own credentials or local inference configuration. Capabilities such as vision and tool calling depend on the harness and model. Chat reports launch or model errors when you use it.
 
 ## Working on the code
 

@@ -3,10 +3,10 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, extname } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { nodeScriptArgs } from "../nodeRuntime";
-import type { ChildProcess, SpawnOptions } from "node:child_process";
+import { spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import * as acp from "@agentclientprotocol/sdk";
 import { chatProviders, type AcpProvider, type ChatModelOptions, type ChatSettings } from "./chatProviders";
-import type { LocalChatLaunch } from "./localChatConfig";
+import { acpInvocation, CLAUDE_SETUP_HELP, type LocalChatLaunch } from "./localChatConfig";
 import type { CodexRequestId, CodexStreamEvent, CodexThread, CodexThreadItem, CodexTurn, CodexTurnInput } from "./types";
 
 interface Options {
@@ -107,10 +107,11 @@ export class AcpConversationClient {
 
   private async startProcess(): Promise<acp.ClientConnection> {
     const config = this.options.configuration;
-    const child = this.options.launch(config.command ?? this.options.provider, config.args ?? ["acp"], {
+    const invocation = acpInvocation(this.options.provider, config);
+    const child = this.options.launch(invocation.command, invocation.args, {
       cwd: this.options.cwd,
       env: { ...this.options.env, ...config.env, CADGROUND_ACP_PROJECT_ROOT: this.options.cwd },
-      stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32",
+      stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32", shell: invocation.shell,
     });
     this.child = child;
     const connection = acp.client({ name: "cadground" })
@@ -118,9 +119,15 @@ export class AcpConversationClient {
       .onRequest(acp.methods.client.session.requestPermission, ({ params, signal }) => this.approve(params, signal))
       .connect(acp.ndJsonStream(Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout!) as unknown as ReadableStream<Uint8Array>));
     child.stderr!.on("data", (data: Buffer) => console.error(`[${chatProviders[this.options.provider]}] ${data.toString().trimEnd()}`));
-    child.once("error", (error) => connection.close(error));
+    child.once("error", (error) => {
+      connection.close(this.options.provider === "claude"
+        ? new Error(`${error.message}. ${CLAUDE_SETUP_HELP}`, { cause: error }) : error);
+      if (this.child === child) {
+        this.child = undefined;
+      }
+    });
     child.once("exit", (code, signal) => {
-      connection.close(new Error(`${chatProviders[this.options.provider]} exited (${signal ?? code}). See the local server log.`));
+      connection.close(new Error(`${chatProviders[this.options.provider]} exited (${signal ?? code}). See the local server log.${this.options.provider === "claude" ? ` ${CLAUDE_SETUP_HELP}` : ""}`));
       this.killProcessTree(child);
       if (this.child === child) {
         this.child = undefined;
@@ -449,15 +456,19 @@ export class AcpConversationClient {
 
   async stop(_force = false): Promise<void> {
     await Promise.all([...this.active].map(([threadId, active]) => this.interrupt(threadId, active.turn.id)));
-    this.connection?.close();
     const child = this.child;
     if (child && child.exitCode === null && child.signalCode === null) {
       await new Promise<void>(resolveExit => {
         const timer = setTimeout(() => this.killProcessTree(child), 3_000);
         child.once("exit", () => { clearTimeout(timer); resolveExit(); });
-        child.kill("SIGTERM");
+        if (process.platform === "win32") {
+          this.killProcessTree(child);
+        } else {
+          child.kill("SIGTERM");
+        }
       });
     }
+    this.connection?.close();
     this.connection = undefined;
     this.loaded.clear();
     this.draft = undefined;
@@ -465,7 +476,13 @@ export class AcpConversationClient {
 
   private killProcessTree(child: ChildProcess): void {
     if (process.platform === "win32") {
-      child.kill("SIGKILL");
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
+        const result = spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, encoding: "utf8" });
+        if (result.error || result.status !== 0) {
+          console.error("[ACP] Could not terminate the harness process tree", result.error ?? result.stderr);
+          child.kill("SIGKILL");
+        }
+      }
       return;
     }
     if (!child.pid) return; // Failed spawn has no process group.

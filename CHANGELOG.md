@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — release preparation
+
+- Keep Claude in built-in chat through the shared ACP client, with a separately installed `claude-agent-acp` connector. Remove the Anthropic SDK and its platform runtimes from CADground's dependencies and application package. Follow the [README setup steps](README.md#using-claude-special-treatment-included) before using Claude after this update; saved project conversations are retained.
+- License CADground-owned source under the GNU General Public License, version 3 only (`GPL-3.0-only`). Update the source and application package metadata, README badge, notices and contribution terms together.
+- Preserve Optelos and Flatlogic attribution and the separate licenses of dependencies, fonts, model catalogs and example datasets.
+- Document how recipients of the built application can obtain its corresponding source. Personal and commercial use remain allowed; user scans and generated outputs do not become GPL merely through using CADground.
+
+The license change applies to this version. Earlier internally distributed versions retain their original license terms. Existing release tags and archives are unchanged. This version is being prepared before public launch.
+
 ## 0.2.1 — 2026-11-10
 
 - Start local chat with Automatic model selection and a proper dropdown populated by the selected harness. Replace unavailable saved selections and keep custom model IDs as an advanced option.

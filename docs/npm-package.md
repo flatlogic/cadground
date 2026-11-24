@@ -11,14 +11,15 @@ The npm registry release is being prepared. Download the tested `.tgz` package
 from [GitHub releases](https://github.com/flatlogic/cadground/releases).
 You can also unzip the `npm-package` artifact from a successful
 [package check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
-or build the tarball from a source clone with `npm ci` and `npm run package`. Run:
+or build the tarball from a source clone with `npm ci` and `npm run package`.
+Replace `VERSION` with the downloaded archive's version and run:
 
 ```sh
-npm install --global /absolute/path/to/cadground-0.2.1.tgz
+npm install --global /absolute/path/to/cadground-VERSION.tgz
 cadground
 ```
 
-On Windows, use a path such as `C:/Downloads/cadground-0.2.1.tgz`.
+On Windows, use a path such as `C:/Downloads/cadground-VERSION.tgz`.
 The command opens http://127.0.0.1:5173/ in your browser. Keep the browser open for
 scene operations and use Ctrl+C in the terminal to stop the server.
 
@@ -57,7 +58,10 @@ and harness-specific settings.
 Use `--provider codex`, `claude`, `kimi`, `opencode` or `hermes` to choose the initial
 harness. A selection already saved in your browser takes precedence. Run
 `cadground login --provider codex` or `cadground login --provider claude` for those
-providers; configure the other harnesses using their own CLI and `chat.json`.
+providers. Claude first needs the separately installed connector described in the
+[README](../README.md#using-claude-special-treatment-included); its login command
+launches that external connector with `--cli auth login`. Configure the other
+harnesses using their own CLI and `chat.json`.
 
 `--port 5200` sets the browser port and defaults the backend to 5201. Override the
 backend with `--hub-port`. Both listen on the local computer. `--no-open` suppresses
@@ -100,6 +104,26 @@ For the additional reconstruction algorithms and PolyFit worker, use
 the same as the source installation. These tools are installed in your data folder.
 PolyFit compilation currently requires Linux/WSL and the documented CGAL, Eigen and
 GLPK dependencies. It is not part of the ordinary npm installation.
+
+## Source and redistribution
+
+CADground-owned code in version 0.3.0 and subsequent versions is licensed under
+the GNU General Public License, version 3 only (`GPL-3.0-only`), unless a later
+release explicitly states otherwise. See [LICENSE](../LICENSE) and
+[third-party notices](../THIRD_PARTY_NOTICES.md) for the applicable terms.
+
+The application package contains compiled JavaScript. Its corresponding source
+includes the original TypeScript, build scripts and dependency lockfile in the
+[source repository](https://github.com/flatlogic/cadground). For a versioned
+GitHub release, download its **Source code** archive from the same release as the
+application tarball. For an Actions artifact, use the source commit identified
+by that workflow run. Keep the source and application versions matched.
+
+When redistributing the application or a covered derivative, provide the
+corresponding source under GPL-3.0 as well, or use another source-delivery method
+permitted by that license. A link to the unchanged upstream source is insufficient
+for a package containing your own modifications. Release maintainers must make
+the matching source available to package recipients before distributing a build.
 
 ## Build and release
 

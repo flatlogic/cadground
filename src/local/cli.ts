@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { localEnvironment } from "../codex/localMode";
-import { readLocalChatConfig } from "../codex/localChatConfig";
+import { acpInvocation, CLAUDE_SETUP_HELP, localChatLaunch, readLocalChatConfig } from "../codex/localChatConfig";
 import { isChatProvider } from "../codex/chatProviders";
 import { nodeScriptArgs, projectRoot } from "../nodeRuntime";
 
@@ -114,17 +114,20 @@ CADGROUND_DATA_DIR also sets the data directory. Ctrl+C stops the server.`);
     }
   } else if (command === "login") {
     const require = createRequire(import.meta.url);
+    const config = localChatLaunch(provider, env);
     let executable = process.execPath;
     let args = [resolve(require.resolve("@openai/codex/package.json"), "../bin/codex.js"), "login"];
+    let shell = false;
     if (provider === "claude") {
-      const { claudeExecutable } = await import("../codex/claudeLocal");
-      executable = claudeExecutable();
-      args = ["auth", "login", "--claudeai"];
+      const invocation = acpInvocation(provider, config);
+      executable = invocation.command;
+      args = [...invocation.args, "--cli", "auth", "login"];
+      shell = invocation.shell;
     } else if (provider !== "codex") {
       throw new Error(`Use ${provider}'s native CLI to configure its provider login.`);
     }
-    const child = spawn(executable, args, { env, stdio: "inherit" });
-    child.on("error", (error) => { console.error(error); process.exitCode = 1; });
+    const child = spawn(executable, args, { env: { ...env, ...config.env }, stdio: "inherit", shell });
+    child.on("error", (error) => { console.error(error); if (provider === "claude") console.error(CLAUDE_SETUP_HELP); process.exitCode = 1; });
     child.on("exit", (code) => { process.exitCode = code ?? 1; });
   } else {
     const script = nodeScriptArgs(`scripts/${command}`);

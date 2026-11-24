@@ -4,6 +4,15 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+if (process.argv.includes('--cli')) {
+  const args = process.argv.slice(2);
+  if (JSON.stringify(args) !== JSON.stringify(['--cli', 'auth', 'login'])) {
+    throw new Error(`Unexpected login arguments: ${JSON.stringify(args)}`);
+  }
+  console.log('External ACP login launched.');
+  process.exit(0);
+}
+
 const path = join(process.cwd(), 'native-session.json');
 let saved = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
 let pending;

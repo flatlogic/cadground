@@ -7,7 +7,7 @@ export const chatProviders = {
 } as const;
 
 export type ChatProvider = keyof typeof chatProviders;
-export type AcpProvider = "kimi" | "opencode" | "hermes";
+export type AcpProvider = "claude" | "kimi" | "opencode" | "hermes";
 
 export function isChatProvider(value: string): value is ChatProvider {
   return Object.hasOwn(chatProviders, value);

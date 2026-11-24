@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { access, copyFile, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -49,7 +49,8 @@ async function install(directory) {
   assert.equal(installed.version, manifest.version);
   assert.equal(installed.bin.cadground, "src/local/cli.js");
   assert(!installed.devDependencies && !installed.private && !installed.scripts);
-  for (const name of ["vite", "tsx", "typescript"]) {
+  assert(!Object.keys(installed.dependencies).some(name => name.startsWith("@anthropic-ai/") || name.includes("claude-agent-acp")), "Claude must stay outside the standard installation.");
+  for (const name of ["vite", "tsx", "typescript", "@anthropic-ai/claude-agent-sdk", "@agentclientprotocol/claude-agent-acp"]) {
     await assert.rejects(access(join(directory, "node_modules", name)), { code: "ENOENT" });
   }
   const version = npm(["exec", "--prefix", directory, "--", "cadground", "--version"], directory);
@@ -172,16 +173,12 @@ try {
     assert.equal(setup.demoId, demoId);
   }
   await mcp(app);
-  // Native harness discovery must work when npm hoists platform dependencies.
+  // The bundled Codex runtime must work when npm hoists platform dependencies.
   const { localEnvironment, codexInvocation } = await import(pathToFileURL(join(root, "src/codex/localMode.js")));
-  const { claudeExecutable, claudeSceneServer } = await import(pathToFileURL(join(root, "src/codex/claudeLocal.js")));
   const localEnv = localEnvironment(env);
   const invocation = codexInvocation(["--version"], localEnv, false);
-  for (const command of [invocation.command, claudeExecutable()]) {
-    const result = spawnSync(command, ["--version"], { env, cwd: workingDirectory, encoding: "utf8", timeout: 30_000 });
-    assert.equal(result.status, 0, `${command}: ${result.error ?? ""}\n${result.stderr}`);
-  }
-  assert.deepEqual(claudeSceneServer(localEnv).args, [join(root, "src/mcp/server.js")]);
+  const versionResult = spawnSync(invocation.command, ["--version"], { env, cwd: workingDirectory, encoding: "utf8", timeout: 30_000 });
+  assert.equal(versionResult.status, 0, `${invocation.command}: ${versionResult.error ?? ""}\n${versionResult.stderr}`);
   const { CodexAppServerClient } = await import(pathToFileURL(join(root, "src/codex/CodexAppServerClient.js")));
   const codex = new CodexAppServerClient({ cwd: workingDirectory, env: localEnv, launch: spawn,
     onEvent: () => {}, sceneTools: false });
@@ -190,6 +187,38 @@ try {
     assert(Array.isArray(threads.data), "The installed native app-server must initialize without a source checkout or model login.");
   } finally {
     await codex.stop();
+  }
+  // Exercise the optional connector through its external executable, including
+  // Windows npm shims and the packaged login command, without installing Claude.
+  const { AcpConversationClient } = await import(pathToFileURL(join(root, "src/codex/AcpConversationClient.js")));
+  const bin = join(temporary, "external agent bin");
+  await mkdir(bin);
+  const fixture = join(sourceRoot, "tests/acp-agent.fixture.mjs");
+  await writeFile(join(bin, process.platform === "win32" ? "claude-agent-acp.cmd" : "claude-agent-acp"), process.platform === "win32"
+    ? `@"${process.execPath}" "${fixture}" %*\r\n`
+    : `#!${process.execPath}\nimport ${JSON.stringify(pathToFileURL(fixture).href)};\n`, { mode: 0o755 });
+  const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path") ?? "PATH";
+  const connectorEnv = { ...env, [pathKey]: `${bin}${delimiter}${env[pathKey] ?? ""}` };
+  const login = spawnSync(process.execPath, [join(root, "src/local/cli.js"), "login", "--provider", "claude"], {
+    env: connectorEnv, cwd: workingDirectory, encoding: "utf8", timeout: 30_000,
+  });
+  assert.equal(login.status, 0, `Optional connector login failed: ${login.error ?? ""}\n${login.stderr}`);
+  assert.match(login.stdout, /External ACP login launched/);
+  let finish;
+  const completion = new Promise(resolve => { finish = resolve; });
+  const claude = new AcpConversationClient({ provider: "claude", cwd: workingDirectory,
+    env: { ...localEnvironment(connectorEnv), CADGROUND_MCP_ROOT: root }, configuration: {},
+    historyPath: join(temporary, "claude-history.json"), launch: spawn, onEvent: event => {
+      if (event.kind === "notification" && event.method === "turn/completed") finish(event.params.turn);
+    } });
+  try {
+    const { thread } = await claude.request("thread/start", { developerInstructions: "Inspect the test scene." });
+    await claude.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: "Inspect", text_elements: [] }] });
+    const turn = await Promise.race([completion, delay(15_000, null, { ref: false }).then(() => { throw new Error("Optional connector did not complete."); })]);
+    assert.equal(turn.status, "completed", JSON.stringify(turn.error));
+    assert(turn.items.some(item => item.text === "Scene inspected."));
+  } finally {
+    await claude.stop();
   }
   await stop();
   const savedFile = join(dataDirectory, "projects/package-roof/project/files/demo-drone-roof-inspection/mesh.glb");

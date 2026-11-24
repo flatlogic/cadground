@@ -4,7 +4,6 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CodexAppServerClient } from "./CodexAppServerClient";
-import { ClaudeConversationClient } from "./ClaudeConversationClient";
 import { AcpConversationClient } from "./AcpConversationClient";
 import { localChatLaunch } from "./localChatConfig";
 import { hostedChatModels, modelUnavailable, type ChatProvider, type ChatSettings, type ChatModelOptions } from "./chatProviders";
@@ -106,7 +105,7 @@ export class CodexConversationService {
   private readonly model?: string;
   private readonly reasoningEffort?: string;
   private readonly provider: ChatProvider;
-  private readonly client: CodexAppServerClient | ClaudeConversationClient | AcpConversationClient;
+  private readonly client: CodexAppServerClient | AcpConversationClient;
   private readonly threadSettings = new Map<string, ChatSettings>();
   private readonly unavailableModels = new Set<string>();
   private readonly stopAutomaticTurns = new Map<string, () => void>();
@@ -152,7 +151,6 @@ export class CodexConversationService {
         ...process.env,
         ...configuration.env,
         ...(this.provider === "codex" && configuration.command ? { CADGROUND_CODEX_COMMAND: configuration.command } : {}),
-        ...(this.provider === "claude" && configuration.command ? { CADGROUND_CLAUDE_COMMAND: configuration.command } : {}),
         CODEX_HOME: process.env.CADGROUND_LOCAL_MODE === "1" ? configuration.env?.CODEX_HOME ?? process.env.CODEX_HOME : join(homedir(), ".codex"),
         CADGROUND_MCP_ROOT: options.mcpRoot,
         CADGROUND_WORKSPACE_ID: this.workspaceId,
@@ -161,10 +159,7 @@ export class CodexConversationService {
       launch: options.launch,
       onEvent: (event: CodexStreamEvent) => this.handleClientEvent(event),
     };
-    if (this.provider === "claude") {
-      if (!options.taskStatePath) throw new Error("Claude history requires a project storage path.");
-      this.client = new ClaudeConversationClient({ ...clientOptions, defaults: configuration, historyPath: join(dirname(options.taskStatePath), "conversations.json") });
-    } else if (this.provider !== "codex") {
+    if (this.provider !== "codex") {
       if (!options.taskStatePath) throw new Error("ACP history requires a project storage path.");
       this.client = new AcpConversationClient({ ...clientOptions, provider: this.provider, configuration,
         historyPath: join(dirname(options.taskStatePath), "conversations.json") });
@@ -175,7 +170,7 @@ export class CodexConversationService {
 
   async modelOptions(threadId?: string): Promise<ChatModelOptions> {
     if (!this.local) return hostedChatModels(process.env);
-    if (this.client instanceof AcpConversationClient || this.client instanceof ClaudeConversationClient) {
+    if (this.client instanceof AcpConversationClient) {
       return this.client.modelOptions(threadId);
     }
     type Model = { model: string; displayName: string; isDefault: boolean; defaultReasoningEffort: string;
