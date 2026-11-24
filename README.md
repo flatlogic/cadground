@@ -3,7 +3,7 @@
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 [![Latest release](https://img.shields.io/badge/release-latest-blue)](https://github.com/flatlogic/cadground/releases/latest)
 [![Checks](https://github.com/flatlogic/cadground/actions/workflows/editor.yml/badge.svg?branch=master)](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
-[![Node.js 24](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)](#run-it-locally)
+[![Node.js 24](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)](#install-and-run)
 [![MCP](https://img.shields.io/badge/MCP-supported-6554c0)](#connect-your-ai-agent)
 [![Agent skill](https://img.shields.io/badge/agent-skill-6554c0)](.agents/skills/cadground/SKILL.md)
 
@@ -30,9 +30,73 @@ A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatl
 
 </details>
 
-## From a scan to measurements, reports and CAD
+<a name="run-it-locally"></a>
+
+## Install and run
+
+Install Git and Node.js 24 with npm. Then run:
+
+```sh
+git clone https://github.com/flatlogic/cadground.git
+cd cadground
+npm ci
+npm start
+```
+
+Open **http://127.0.0.1:5173/** in a WebGL2-capable browser. Select **Roof inspection** or **Scaniverse room**, then **Use this demo**. The first installation downloads npm dependencies. Both examples ship in ordinary Git and work offline after installation. You can use the editor and an external MCP client before configuring built-in AI.
+
+Seeing **“Error creating WebGL context”**? Follow [graphics troubleshooting](docs/graphics-troubleshooting.md) for browser settings, virtual machines, remote desktops and software rendering. The browser displaying the scene needs working WebGL2, including when that browser runs inside a VM.
+
+Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npm start` again and open the existing project to continue. Local projects and outputs are under `.local/projects/` by default.
+
+Follow the [first-measurement walkthrough](docs/first-measurement.md) for a complete example with an inspection picture, measured endpoints and a saved result. It also covers common setup problems.
+
+<details>
+<summary>Alternative: install the application package</summary>
+
+### Install the application package
+
+For internal testing, download and unzip the `npm-package` artifact from a successful [distribution check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml), then install its `.tgz` file. Replace `VERSION` with the downloaded archive's version:
+
+```sh
+npm install --global /path/to/cadground-VERSION.tgz
+cadground
+```
+
+This runs the built application and opens your browser. It stores projects in `~/CADground/projects`, outside the installation. Node.js 24 is required; Git and build tools are unnecessary. The npm registry release is still being prepared. [Package installation, agent connection and updates](docs/npm-package.md)
+
+</details>
+
+<details>
+<summary>Compare local installation and CADground Cloud</summary>
+
+### Choose how to run it
+
+| | Open source on your computer | [CADground Cloud](https://cadground.ai/) |
+| --- | --- | --- |
+| Getting started | Clone this repository, or install the prepared application package | Sign in and open a project in your browser |
+| Running the editor | You run the local server and keep it updated | CADground runs and updates the hosted service |
+| Projects and files | Stored on your disk; you manage backups | Stored in your Cloud project |
+| AI agents | Connect your own MCP client or use built-in harness connections with your provider configuration | Hosted AI access and usage are managed by your Cloud plan; external agent access depends on the plan |
+| Cost | No CADground subscription for the local editor; your chosen model provider may charge for AI | Free and commercial plans; see [current plans](https://cadground.ai/pricing/) |
+| Help | Repository documentation and GitHub issues | Cloud support and enterprise arrangements through CADground |
+
+Both use the shared CADground editor. Local use needs no Cloud account. Connecting an agent to a remote model provider can send prompts, pictures and tool results to that provider, even when the project itself is stored locally.
+
+The application consists of a browser UI for point clouds, meshes and CAD geometry, plus a local Node.js server for project files and agent connections. Agents use the Model Context Protocol (MCP) to interact with the scene.
+
+</details>
+
+<a name="from-a-scan-to-measurements-reports-and-cad"></a>
+
+## How to use CADground
+
+**Capture → Upload → Ask your agent → Review → Export.**
 
 Capture a place once, then let your agent explore it, take inspection pictures, measure what you need and prepare the deliverables. You can use built-in Chat or [connect your own AI agent](#connect-your-ai-agent).
+
+<details>
+<summary>Step-by-step workflow: from a scan to measurements, reports and CAD</summary>
 
 ### 1. Capture your place
 
@@ -82,7 +146,10 @@ Ask for PDF or an editable document when your agent has the tools to generate it
 
 For geometry, use **Geometry tools** to export **STEP**, **STL** or **CADground JSON**. STEP transfers reconstructed or imported CAD geometry; reconstruct the required parts before exporting a raw scan as CAD. Check scale and orientation in the receiving application. Keep the original scan and reference files alongside the deliverables.
 
-### More things to ask your agent
+</details>
+
+<details>
+<summary>Example requests for your agent</summary>
 
 | Task | Bring | Example request |
 | --- | --- | --- |
@@ -92,58 +159,22 @@ For geometry, use **Geometry tools** to export **STEP**, **STL** or **CADground 
 | As-built versus design | Site scan, STEP or IFC design model | “Confirm the models are aligned, compare these components with the scan, and report their position and size differences.” |
 | Scan-to-CAD reconstruction | Scan, target parts and required detail | “Reconstruct these walls, openings and columns, show how they fit the scan, and prepare STEP geometry and a report for review.” |
 
-## Choose how to run it
+</details>
 
-| | Open source on your computer | [CADground Cloud](https://cadground.ai/) |
-| --- | --- | --- |
-| Getting started | Clone this repository, or install the prepared application package | Sign in and open a project in your browser |
-| Running the editor | You run the local server and keep it updated | CADground runs and updates the hosted service |
-| Projects and files | Stored on your disk; you manage backups | Stored in your Cloud project |
-| AI agents | Connect your own MCP client or use built-in harness connections with your provider configuration | Hosted AI access and usage are managed by your Cloud plan; external agent access depends on the plan |
-| Cost | No CADground subscription for the local editor; your chosen model provider may charge for AI | Free and commercial plans; see [current plans](https://cadground.ai/pricing/) |
-| Help | Repository documentation and GitHub issues | Cloud support and enterprise arrangements through CADground |
-
-Both use the shared CADground editor. Local use needs no Cloud account. Connecting an agent to a remote model provider can send prompts, pictures and tool results to that provider, even when the project itself is stored locally.
-
-The application consists of a browser UI for point clouds, meshes and CAD geometry, plus a local Node.js server for project files and agent connections. Agents use the Model Context Protocol (MCP) to interact with the scene.
-
-## Run it locally
-
-Install Git and Node.js 24 with npm. Then run:
-
-```sh
-git clone https://github.com/flatlogic/cadground.git
-cd cadground
-npm ci
-npm start
-```
-
-Open **http://127.0.0.1:5173/** in a WebGL2-capable browser. Select **Roof inspection** or **Scaniverse room**, then **Use this demo**. The first installation downloads npm dependencies. Both examples ship in ordinary Git and work offline after installation. You can use the editor and an external MCP client before configuring built-in AI.
-
-Seeing **“Error creating WebGL context”**? Follow [graphics troubleshooting](docs/graphics-troubleshooting.md) for browser settings, virtual machines, remote desktops and software rendering. The browser displaying the scene needs working WebGL2, including when that browser runs inside a VM.
-
-Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npm start` again and open the existing project to continue. Local projects and outputs are under `.local/projects/` by default.
-
-Follow the [first-measurement walkthrough](docs/first-measurement.md) for a complete example with an inspection picture, measured endpoints and a saved result. It also covers common setup problems.
-
-### Install the application package
-
-For internal testing, download and unzip the `npm-package` artifact from a successful [distribution check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml), then install its `.tgz` file. Replace `VERSION` with the downloaded archive's version:
-
-```sh
-npm install --global /path/to/cadground-VERSION.tgz
-cadground
-```
-
-This runs the built application and opens your browser. It stores projects in `~/CADground/projects`, outside the installation. Node.js 24 is required; Git and build tools are unnecessary. The npm registry release is still being prepared. [Package installation, agent connection and updates](docs/npm-package.md)
-
-## Open a CAD model
+### Open a CAD model
 
 Drop a STEP/STP, IFC, OBJ, STL, GLB or mesh PLY into the project launcher. For Revit, export the model as IFC. Select **Start with these files**. IFC objects retain their element IDs and properties. For STEP export, CADground uses the original STEP surfaces and solids with their placement. You can also add a scan to the same project.
 
 ## Connect your AI agent
 
-Give your agent the repository URL and ask it to follow [AGENTS.md](AGENTS.md). If its client supports stdio MCP, configure a server named `cadground`. Replace the example path with the absolute path to your clone:
+Give your agent the repository URL and ask it to follow [AGENTS.md](AGENTS.md).
+
+Built-in chat also supports Codex, Claude Code, Kimi Code, OpenCode and Hermes Agent. Codex installs with CADground; the other harnesses are optional, separate installations. [Local configuration](docs/local-development.md) · [Claude setup](#using-claude-special-treatment-included)
+
+<details>
+<summary>Configure an external agent through MCP</summary>
+
+If its client supports stdio MCP, configure a server named `cadground`. Replace the example path with the absolute path to your clone:
 
 ```json
 {
@@ -158,19 +189,14 @@ Give your agent the repository URL and ask it to follow [AGENTS.md](AGENTS.md). 
 
 On Windows, use a path such as `C:/projects/cadground/scripts/mcp.mjs`. A graphical client with a different PATH may need the absolute Node 24 executable. The server starts from any working directory. In clients with a different configuration format, use the same command and argument.
 
-Try asking *“Find my open CADground project, take a picture, and measure the distance between two visible scan points. Tell me which points you measured and the units.”* The client can call `list_workspaces` and `select_workspace` to choose the project. Built-in chat also supports Codex, Claude Code, Kimi Code, OpenCode and Hermes Agent. Codex installs with CADground; the other harnesses are optional, separate installations. [Local configuration](docs/local-development.md) · [Claude setup](#using-claude-special-treatment-included)
+Try asking *“Find my open CADground project, take a picture, and measure the distance between two visible scan points. Tell me which points you measured and the units.”* The client can call `list_workspaces` and `select_workspace` to choose the project.
 
-## Examples
+</details>
 
-| Example | Geometry | Availability |
-| --- | --- | --- |
-| Roof inspection | Textured mesh from a drone survey. Point view shows mesh vertices. | Included, 16.1 MB |
-| Scaniverse room | 681,270 colored LiDAR points from an indoor scan | Included, 10.2 MB |
-| Transmission tower 22 | 52,294,655 measured survey points plus an aligned textured mesh | Separate download, 346.7 MB |
+### Using Claude: special treatment included
 
-For the tower, download [cadground-transmission-tower-22-v1.zip](https://github.com/flatlogic/cadground/releases/download/v0.1.0/cadground-transmission-tower-22-v1.zip) (the unchanged survey asset from 0.1.0). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
-
-## Using Claude: special treatment included
+<details>
+<summary>Install the optional Claude connector, sign in and troubleshoot</summary>
 
 Since Anthropic loves to be treated differently, using Claude in CADground’s built-in chat requires a few additional setup steps. Think of it as the VIP entrance, except you assemble it yourself.
 
@@ -221,6 +247,18 @@ CADground speaks ACP to the external `claude-agent-acp` process, which connects 
 ```
 
 On Windows, use forward-slash paths such as `C:/Program Files/nodejs/node.exe`. Restart the server after changing this file. If upgrading from the old bundled Claude integration, replace any `providers.claude.command` that points directly to `claude` with the ACP connector command (or remove it to use the default). Keep your project data and native Claude session directory: CADground retains its saved conversations and asks the connector to resume the existing session. If that native session has been deleted, the saved chat remains readable, but continuing requires a new conversation.
+
+</details>
+
+## Examples
+
+| Example | Geometry | Availability |
+| --- | --- | --- |
+| Roof inspection | Textured mesh from a drone survey. Point view shows mesh vertices. | Included, 16.1 MB |
+| Scaniverse room | 681,270 colored LiDAR points from an indoor scan | Included, 10.2 MB |
+| Transmission tower 22 | 52,294,655 measured survey points plus an aligned textured mesh | Separate download, 346.7 MB |
+
+For the tower, download [cadground-transmission-tower-22-v1.zip](https://github.com/flatlogic/cadground/releases/download/v0.1.0/cadground-transmission-tower-22-v1.zip) (the unchanged survey asset from 0.1.0). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
 
 ## Development and licensing
 
