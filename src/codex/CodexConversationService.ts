@@ -26,6 +26,7 @@ interface CodexConversationServiceOptions {
   projectRoot: string;
   model?: string;
   reasoningEffort?: string;
+  approvalPolicy?: "on-request" | "never";
   taskStatePath?: string;
   launch: (
     command: string,
@@ -125,6 +126,7 @@ export class CodexConversationService {
   private readonly startingThreads = new Set<string>();
   private readonly stoppingThreads = new Set<string>();
   private taskStateFailure?: Error;
+  private readonly approvalPolicy: "on-request" | "never";
   private readonly managed = process.env.CADGROUND_BROWSER_MODE === "managed";
   private readonly journal: BrowserTaskJournal;
   readonly submissions: ChatSubmissions;
@@ -134,6 +136,7 @@ export class CodexConversationService {
   };
 
   constructor(options: CodexConversationServiceOptions) {
+    this.approvalPolicy = options.approvalPolicy ?? "on-request";
     this.journal = new BrowserTaskJournal(options.taskStatePath, this.managed);
     this.submissions = new ChatSubmissions(options.taskStatePath && join(dirname(options.taskStatePath), "submissions"));
     this.cwd = options.cwd;
@@ -302,7 +305,7 @@ export class CodexConversationService {
         model: settings.model ?? this.model,
         effort: settings.effort ?? this.reasoningEffort,
         cwd: this.cwd,
-        approvalPolicy: "on-request",
+        approvalPolicy: this.approvalPolicy,
         sandbox: "danger-full-access",
         serviceName: "CADground",
         // Our thread reader needs full history; the pinned CLI cannot list
@@ -351,7 +354,7 @@ export class CodexConversationService {
         model: settings.model ?? this.model,
         effort: settings.effort ?? this.reasoningEffort,
         cwd: this.cwd,
-        approvalPolicy: "on-request",
+        approvalPolicy: this.approvalPolicy,
         sandbox: "danger-full-access",
         developerInstructions: CADGROUND_DEVELOPER_INSTRUCTIONS(
           this.workspaceId,
@@ -524,7 +527,7 @@ export class CodexConversationService {
       threadId,
       input,
       cwd: this.cwd,
-      approvalPolicy: "on-request",
+      approvalPolicy: this.approvalPolicy,
       model: settings.model ?? this.model,
       effort: settings.effort ?? this.reasoningEffort,
       ...(this.provider !== "codex" ? { modelMode: settings.modelMode } : {}),

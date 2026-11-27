@@ -382,3 +382,22 @@ describe("CodexConversationService", () => {
     }
   });
 });
+
+describe("headless hosted approval policy", () => {
+  it.each([undefined, "never"] as const)("preserves legacy defaults and honors the opt-in policy %s across turns", async (approvalPolicy) => {
+    const service = new CodexConversationService({
+      cwd: process.cwd(), mcpRoot: process.cwd(), workspaceId: "hosted-policy-test",
+      sceneId: "demo", sceneKey: "builtin:demo", projectRoot: process.cwd(),
+      model: "gpt-6-astra", approvalPolicy,
+      launch: (_command, _args, options) => spawn(process.execPath, ["-e", FAKE_APP_SERVER], options),
+    });
+    try {
+      const thread = await service.startThread();
+      expect(thread.source).toMatchObject({ approvalPolicy: approvalPolicy ?? "on-request" });
+      const turn = await service.startTurn(thread.id, "Measure this scan.");
+      expect(turn.items[0]?.arguments).toMatchObject({ approvalPolicy: approvalPolicy ?? "on-request" });
+    } finally {
+      await service.stop();
+    }
+  });
+});

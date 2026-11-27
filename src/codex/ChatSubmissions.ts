@@ -107,6 +107,17 @@ export class ChatSubmissions {
     }
   }
 
+  /** Server-only recovery of a confirmed submission; this never dispatches. */
+  lookup(id: string): { threadId: string; turnId?: string } | undefined {
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) throw new Error("A canonical submission UUID is required.");
+    let record = this.records.get(id);
+    if (this.directory) {
+      const file = join(this.directory, id + ".json");
+      if (existsSync(file)) record = JSON.parse(readFileSync(file, "utf8")) as Submission;
+    }
+    return record && { threadId: record.threadId, turnId: record.turnId };
+  }
+
   recoverableThreads(): CodexThread[] {
     return [...this.records.values()].flatMap(record => record.thread ? [record.thread] : []);
   }

@@ -194,6 +194,14 @@ import { ReconstructionRunArchive } from "./ReconstructionRunArchive";
 import type { ManagedChromium } from "./ManagedChromium";
 
 export type ManagedRenderer = Pick<ManagedChromium, "ensure" | "authenticates" | "stop">;
+export interface ManagedTaskEngineContext {
+  scan: { id: string; conversion: PointCloudConversionResult };
+  service: () => CodexConversationService;
+  authorize: () => Promise<void>;
+  prepare: () => Promise<void>;
+  setCommandToken: (token: string | undefined) => void;
+  verifyQuiescent: () => Promise<void>;
+}
 
 interface BrowserConnection {
   socket: WebSocket;
@@ -403,6 +411,7 @@ const sceneStorageId = (source: BrowserSceneDocument["source"]): string => {
 export class SessionHub {
   private managedRenderer?: ManagedRenderer;
   private taskAccess?: BackgroundTaskAccess;
+  private managedTaskWorker?: { verify: () => Promise<void>; launch: ProcessLauncher; sceneKey: string };
   private externalMcp?: ExternalMcpServer;
   private externalGatewayOrigin?: string;
   private externalFetch?: typeof fetch;
@@ -637,8 +646,75 @@ export class SessionHub {
     this.managedRenderer = renderer;
   }
 
+  /**
+   * Opt-in server entry point for an ISOLATED Company/conversation worker.
+   * The caller owns the separate capability and actual OS/container boundary.
+   * No browser/Cloud JWT can configure this method. Never expose the raw Hub.
+   */
+  createManagedTaskEngine<T>(options: {
+    scan: ManagedTaskEngineContext["scan"];
+    createEngine: (context: ManagedTaskEngineContext) => T;
+    authorize: () => Promise<void>;
+    verifyIsolation: () => Promise<void>;
+    launch: ProcessLauncher;
+    environment: Record<string, string>;
+  }): T {
+    if (!this.managedRenderer || !this.workspaceStateRoot || this.taskAccess || this.externalMcp || this.managedTaskWorker || this.codexConversationServices.size) {
+      throw new Error("Hosted tasks require an unused, dedicated managed SessionHub.");
+    }
+    if (process.env.CADGROUND_BROWSER_MODE !== "managed" || process.env.CADGROUND_LOCAL_MODE === "1") {
+      throw new Error("Hosted tasks require a managed worker process, never a local/editor process.");
+    }
+    const environment = { ...options.environment };
+    // Explicit clean environment, not process.env. The parent launcher must
+    // also isolate the Hub/renderer and all non-Codex helpers at the OS boundary.
+    const allowed = new Set(["PATH", "HOME", "CODEX_HOME", "LANG", "TMPDIR", "PROJECT_UUID", "CADGROUND_ORGANIZATION_ID", "CADGROUND_ORGANIZATION_SIGNATURE", "CADGROUND_HUB_PORT", "CADGROUND_PDAL", "CADGROUND_WORKSPACE_ROOT", "CADGROUND_POISSON_PYTHON", "CADGROUND_RECONSTRUCTION_PYTHON", "CADGROUND_POLYFIT_BINARY"]);
+    if (Object.keys(environment).some(key => !allowed.has(key)) || !environment.PATH || !isAbsolute(environment.HOME ?? "") || !isAbsolute(environment.CODEX_HOME ?? "")) {
+      throw new Error("Hosted workers require an explicit clean environment and private HOME/CODEX_HOME.");
+    }
+    const sceneKey = sceneSourceKey({ kind: "shared-file", id: options.scan.id, name: options.scan.conversion.previewName ?? "scan" });
+    const verify = async (): Promise<void> => { await options.authorize(); await options.verifyIsolation(); };
+    const launch: ProcessLauncher = (command, args, spawnOptions) => {
+      const dynamic = spawnOptions.env ?? {};
+      return options.launch(command, args, { ...spawnOptions, env: {
+        ...environment, CADGROUND_BROWSER_MODE: "managed",
+        CADGROUND_MCP_ROOT: PROJECT_ROOT, CADGROUND_WORKSPACE_ID: this.workspaceId,
+        CADGROUND_SCENE_ID: `upload:${options.scan.id}`,
+        CADGROUND_TASK_COMMAND_TOKEN: dynamic.CADGROUND_TASK_COMMAND_TOKEN,
+      } });
+    };
+    this.managedTaskWorker = { verify, launch, sceneKey };
+    return options.createEngine({
+      scan: options.scan, authorize: verify,
+      setCommandToken: token => { this.taskCommandToken = token; },
+      verifyQuiescent: async () => {
+        if (this.hasActiveWork) throw new Error("Hosted task still owns background work; completion/cancellation is unconfirmed.");
+      },
+      service: () => this.codexConversationService(),
+      prepare: async () => {
+        const scan = options.scan, result = scan.conversion;
+        await verify();
+        if (result.manifest.status !== "ready" || !result.previewPath || !result.previewName || !result.manifest.preview) {
+          throw new Error("Hosted analysis requires an actually converted, renderable scan.");
+        }
+        const preview = await realpath(result.previewPath);
+        const conversion = await realpath(this.conversionRoot);
+        if (!preview.startsWith(conversion + sep) || !(await stat(preview)).isFile()) throw new Error("Prepared scan is outside this worker's conversion storage.");
+        this.registerConversion(scan.id, result);
+        await this.managedRenderer!.ensure(`upload:${scan.id}`);
+        await verify();
+        if (this.activeSceneKey !== sceneKey || !this.session || this.session.document.source.kind !== "shared-file") {
+          throw new Error("The managed renderer did not load the prepared scan.");
+        }
+        // Real camera and calibration, supplied by Chromium. No human viewport
+        // is fabricated; hosted viewpoint replies are labelled saved-scene.
+        await this.call({ type: "viewport.getUserViewpoint", args: { includePicture: false } }, 15_000, sceneKey);
+      },
+    });
+  }
+
   setManagedTaskAccess(origin: string, fetchRequest?: typeof fetch, checkMs?: number): void {
-    if (this.taskAccess || !this.managedRenderer) throw new Error("Configure Pro task authorization once, after its managed renderer.");
+    if (this.managedTaskWorker || this.taskAccess || !this.managedRenderer) throw new Error("Configure Pro task authorization once, after its managed renderer.");
     this.taskAccess = new BackgroundTaskAccess({
       origin, fetchRequest, checkMs, isBusy: () => this.hasInternalWork,
       onFinish: async () => {
@@ -673,7 +749,7 @@ export class SessionHub {
   }
 
   setExternalMcpAccess(origin: string, fetchRequest?: typeof fetch, checkMs?: number): void {
-    if (!this.managedRenderer || this.externalMcp) throw new Error("Configure external MCP once on a managed Pro renderer.");
+    if (this.managedTaskWorker || !this.managedRenderer || this.externalMcp) throw new Error("Configure external MCP once on a managed Pro renderer.");
     this.externalGatewayOrigin = origin;
     this.externalFetch = fetchRequest;
     this.externalCheckMs = checkMs;
@@ -799,6 +875,15 @@ export class SessionHub {
       throw new Error("The CADground session hub is stopping.");
     }
     if (!this.managedRenderer) {
+      return;
+    }
+    if (this.managedTaskWorker) {
+      await this.managedTaskWorker.verify();
+      if (!this.session || this.activeSceneKey !== this.managedTaskWorker.sceneKey || expectedSceneKey !== this.managedTaskWorker.sceneKey) {
+        throw new Error("Hosted command belongs to a different worker scene.");
+      }
+      await this.managedRenderer.ensure(sceneUrlValue(this.session.document.source));
+      await this.managedTaskWorker.verify();
       return;
     }
     if (!this.taskAccess || this.taskStopping) throw new Error("Pro AI task authorization is unavailable.");
@@ -1072,7 +1157,7 @@ export class SessionHub {
     const surfaceSceneKey = this.activeSceneKey!;
     const surfaceGeneration = this.freeBrowserPresence.generation(surfaceSceneKey);
     let browserCommand = command;
-    if (command.type === "viewport.getUserViewpoint" && this.managedRenderer && !this.externalLease) {
+    if (command.type === "viewport.getUserViewpoint" && this.managedRenderer && !this.externalLease && !this.managedTaskWorker) {
       if (!this.taskViewpoint) throw new Error("The Pro AI task has no saved user viewpoint.");
       browserCommand = { ...command, args: { ...command.args, viewpoint: structuredClone(this.taskViewpoint) } };
     }
@@ -1148,7 +1233,7 @@ export class SessionHub {
       this.queueObjectSurfaceExtraction(surfaceExtractionInput, surfaceSceneKey, surfaceGeneration);
     }
     if (command.type === "viewport.getUserViewpoint") {
-      return { ...(result as object), renderer: browser.role, ...(this.externalLease ? { source: "saved-scene" } : {}) };
+      return { ...(result as object), renderer: browser.role, ...(this.externalLease || this.managedTaskWorker ? { source: "saved-scene" } : {}) };
     }
     return result;
   }
@@ -5195,7 +5280,8 @@ export class SessionHub {
       projectRoot: this.projectRoot,
       model: process.env.CADGROUND_LOCAL_MODE === "1" ? process.env.CADGROUND_CODEX_MODEL : CODEX_MODEL,
       reasoningEffort: process.env.CADGROUND_LOCAL_MODE === "1" ? process.env.CADGROUND_CODEX_REASONING_EFFORT : CODEX_REASONING_EFFORT,
-      launch: this.processLauncher,
+      launch: this.managedTaskWorker?.launch ?? this.processLauncher,
+      approvalPolicy: this.managedTaskWorker ? "never" : undefined,
       taskStatePath: resolve(this.workspaceStateRoot ?? this.projectRoot, provider, sceneStorageId(source), "browser-tasks.json"),
     });
     this.codexConversationServices.set(serviceKey, service);
@@ -5207,6 +5293,10 @@ export class SessionHub {
     response: ServerResponse,
     url: URL,
   ): Promise<boolean> {
+    if (this.managedTaskWorker && url.pathname.startsWith("/codex")) {
+      this.sendJson(response, 403, { ok: false, error: "Hosted jobs use the private worker control plane." });
+      return true;
+    }
     if (!url.pathname.startsWith("/codex")) {
       return false;
     }
