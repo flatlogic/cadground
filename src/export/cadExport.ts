@@ -1,3 +1,4 @@
+import { scopedCadDocument, type ExportScope } from "./exportScope";
 import type { AnyShape, Shape3D, Wire } from "replicad";
 import type { BrowserSceneDocument } from "../bridge/protocol";
 import type { ShapeState } from "../core/types";
@@ -325,7 +326,11 @@ export const exportCadScene = async (
   document: BrowserSceneDocument,
   format: CadExportFormat,
   readSource?: ReadStepSource,
+  scope?: ExportScope,
 ): Promise<CadExportResult> => {
+  if (scope) {
+    document = scopedCadDocument(document, scope);
+  }
   if (format === "step") {
     return exportStep(document, readSource);
   }

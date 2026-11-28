@@ -1,7 +1,7 @@
 import type { BrowserSceneDocument } from "../bridge/protocol";
 
 export const CADGROUND_SCENE_FORMAT = "cadground-scene";
-export const CADGROUND_SCENE_VERSION = 2;
+export const CADGROUND_SCENE_VERSION = 3;
 
 export interface CadgroundSceneExport {
   format: typeof CADGROUND_SCENE_FORMAT;
@@ -163,7 +163,7 @@ export const parseSceneExport = (
   if (
     !isRecord(parsed) ||
     parsed.format !== CADGROUND_SCENE_FORMAT ||
-    (parsed.version !== 1 && parsed.version !== CADGROUND_SCENE_VERSION) ||
+    (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== CADGROUND_SCENE_VERSION) ||
     !isSceneDocument(parsed.document)
   ) {
     throw new Error(

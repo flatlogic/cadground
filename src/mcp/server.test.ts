@@ -108,6 +108,36 @@ afterAll(async () => {
   await client.close();
 });
 
+describe("exact selection MCP contract", () => {
+  it("creates an object directly from existing components without image extraction", async () => {
+    const shape = engine.addShape("box");
+    const result = data(await call("create_object", { id: "box-owner", name: "Box", class: "manufactured", component_ids: [shape.id] }));
+    expect(result).toMatchObject({ id: "box-owner", componentCount: 1 });
+    expect(engine.snapshot().objects.find(object => object.id === "box-owner")?.surfaceExtraction).toBeUndefined();
+  });
+
+  it("routes exact source selection files, returns compact identity, and preserves metadata-only updates", async () => {
+    const shape = engine.addShape("box");
+    const volume = { kind: "obb" as const, center: [0,0,0] as Vec3, axes: [[1,0,0],[0,1,0],[0,0,1]] as [Vec3,Vec3,Vec3], halfExtents: [1,1,1] as Vec3 };
+    const region = engine.addRegion(volume, 0, 0, "inspect", undefined, "CAD selection", { kind: "selection", items: [{ kind: "components", ids: [shape.id] }] });
+    harness.call.mockResolvedValue(region);
+    const result = data(await call("add_point_region", { name: "CAD selection", selection: { project_file_path: "outputs/selection.json" } }));
+    expect(result.counts).toEqual({ points: 0, faces: 0, components: 1 });
+    expect(harness.call).toHaveBeenCalledWith(expect.objectContaining({ type: "region.add", args: expect.objectContaining({ selection: { project_file_path: "outputs/selection.json" } }) }), expect.any(Number));
+    await call("update_point_region", { id: region.id, mode: "exclude", reason: "Furniture" });
+    expect(harness.call).toHaveBeenLastCalledWith(expect.objectContaining({ type: "region.update", args: expect.objectContaining({ id: region.id, mode: "exclude", reason: "Furniture" }) }), expect.any(Number));
+    const resultWithBoth = await call("add_point_region", { volume: { center: [0,0,0], axes: [[1,0,0],[0,1,0],[0,0,1]], half_extents: [1,1,1] }, selection: { kind: "unassigned" } });
+    expect(resultWithBoth.isError).toBe(true);
+  });
+
+  it("exports visible geometry by default through the existing bridge", async () => {
+    harness.call.mockResolvedValue({ projectFilePath: "outputs/selection.glb", format: "glb", scope: "visible", sceneRevision: 7, counts: { sourceFaces: 12 } });
+    const result = data(await call("export_scene", { format: "glb", project_file_path: "outputs/selection.glb" }));
+    expect(result).toMatchObject({ scope: "visible", sceneRevision: 7 });
+    expect(harness.call).toHaveBeenCalledWith({ type: "scene.export", args: { format: "glb", scope: "visible", projectFilePath: "outputs/selection.glb" } }, expect.any(Number));
+  });
+});
+
 describe("mandatory MCP skill", () => {
   it("delivers the full repository skill before tool use and serves identical tool and resource copies without the browser", async () => {
     const skill = await readFile(new URL("../../.agents/skills/cadground/SKILL.md", import.meta.url), "utf8");

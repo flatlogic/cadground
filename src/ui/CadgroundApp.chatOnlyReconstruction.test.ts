@@ -35,6 +35,7 @@ beforeEach(() => {
   app = Object.assign(Object.create(CadgroundApp.prototype), {
     root, engine, workspaceId: "default", startScreen: false, poissonRunning: false,
     viewer: { discardPictureGeometry: vi.fn(), exportIndexedPointCloudMesh: vi.fn(),
+    sourceGeometrySummary: vi.fn(() => ({ pointCount: 3, faceCount: 1, topologyKey: "fixture" })),
       exportPointCloudPositions: vi.fn(() => ({ positions: new Float32Array([0,0,0,1,0,0,0,1,0]), sourcePointCount: 3, eligiblePointCount: 3 })) },
     pointCloud: { name: "Scan", pointCount: 3 }, sceneSource: { kind: "builtin", id: "demo" },
     traceRows: new Map(), pictures: new Map(), pictureKeys: new Set(),

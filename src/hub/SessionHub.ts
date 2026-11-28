@@ -1,3 +1,9 @@
+import { readSelectionFile, writeSceneOutput, writeSelectionAsset } from "./sceneSelectionFiles";
+import { exportGlbScene, loadGlbExportSource, type GlbSource } from "../export/glbExport";
+import { scopedCadDocument, type ExportScope } from "../export/exportScope";
+import { cadTriangleGroups } from "../export/sceneTriangles";
+import { meshTopologyKey, regionElements, regionMembershipCounts } from "../geometry/regionMembership";
+import { meshFaceTriangles } from "../geometry/meshFaceTriangles";
 import { appendChatFileReferences } from "../chatAttachments";
 import { isModelFile, isProjectModelPath, runtimeUploadPolicy, uploadRejection, UploadPolicyError, MAX_PROJECT_FILE_BYTES, MAX_CHAT_ATTACHMENTS, MAX_CHAT_IMAGE_BYTES, FREE_PROJECT_STORAGE_BYTES } from "../uploadPolicy";
 import { hostedStorageRequest, hostedStorageStatus, workspaceFileBytes } from "./workspaceFiles";
@@ -95,6 +101,7 @@ import type {
   BrowserSceneDocument,
   BrowserScenePatchDocument,
   CompactSharedSceneState,
+  SharedSceneState,
   HubBrowserMessage,
   McpToolTraceEntry,
   ObjectReconstructionGateStatus,
@@ -1115,9 +1122,31 @@ export class SessionHub {
           "No CADground scene is available. Open http://127.0.0.1:5173/ first.",
         );
       }
-      return command.args?.meshTopology === "summary"
+      const scene = command.args?.meshTopology === "summary"
         ? this.compactScene(this.session.document.scene)
         : structuredClone(this.session.document.scene);
+      return this.sceneSelectionAssets(scene);
+    }
+    if (command.type === "scene.export") {
+      if (!this.session) {
+        throw new Error("Open a CADground project before exporting its geometry.");
+      }
+      const document = structuredClone(this.session.document);
+      const sceneRevision = this.session.revision;
+      const scope = command.args.scope ?? "visible";
+      const exported = await this.exportSceneGeometry(document, command.args.format, scope);
+      const path = command.args.projectFilePath ?? `outputs/cadground-${new Date().toISOString().replaceAll(":", "-")}.${command.args.format}`;
+      if (!path.toLowerCase().endsWith(`.${command.args.format}`)) throw new Error("The export file extension must match its format.");
+      await mkdir(this.projectOutputsRoot, { recursive: true });
+      const storage = await this.reserveUploadStorage({ headers: { "content-length": String(exported.bytes.length) } } as IncomingMessage);
+      try {
+        await writeSceneOutput(this.projectRoot, path, exported.bytes);
+      } finally {
+        storage.release();
+      }
+      return { projectFilePath: path, url: `/project-files/content?path=${encodeURIComponent(path)}&download=1`, format: exported.extension,
+        scope, sceneRevision, modelRevision: document.scene.modelRevision, bytes: exported.bytes.length, counts: exported.counts,
+        units: command.args.format === "glb" ? "meters" : "millimeters" };
     }
     if (command.type === "trace.record") {
       this.recordTrace(command.args.entry);
@@ -1156,7 +1185,10 @@ export class SessionHub {
       | undefined;
     const surfaceSceneKey = this.activeSceneKey!;
     const surfaceGeneration = this.freeBrowserPresence.generation(surfaceSceneKey);
-    let browserCommand = command;
+    let browserCommand: BrowserCommand = command;
+    if ((command.type === "region.add" || command.type === "region.update") && command.args.selection && "project_file_path" in command.args.selection) {
+      browserCommand = { ...command, args: { ...command.args, selection: await readSelectionFile(this.projectRoot, command.args.selection.project_file_path) } } as BrowserCommand;
+    }
     if (command.type === "viewport.getUserViewpoint" && this.managedRenderer && !this.externalLease && !this.managedTaskWorker) {
       if (!this.taskViewpoint) throw new Error("The Pro AI task has no saved user viewpoint.");
       browserCommand = { ...command, args: { ...command.args, viewpoint: structuredClone(this.taskViewpoint) } };
@@ -2055,6 +2087,79 @@ export class SessionHub {
       });
     }
     return highlights;
+  }
+
+  private async sceneExportSource(document: BrowserSceneDocument): Promise<GlbSource | undefined> {
+    if (document.scene.pointCloud.pointCount === 0) return undefined;
+    const cloud = this.sharedClouds.get(document.source.kind === "builtin" ? this.builtinCloudId(document.source.id) : document.source.id);
+    if (cloud) {
+      if (!/\.(glb|ply|pcd)$/i.test(cloud.path)) throw new Error("GLB export requires a resident GLB, PLY or PCD source; progressive COPC is not supported.");
+      return { bytes: new Uint8Array(await readFile(cloud.path)), name: cloud.name };
+    }
+    const asset = await this.executeCommand({ type: "pointCloud.getAsset" }, 120_000) as PointGeometryAsset;
+    if (!asset.path || asset.format === "copc") throw new Error("The complete resident source geometry is required for GLB export.");
+    return { bytes: new Uint8Array(await readFile(asset.path)), name: "scene-points.ply", coordinateSpace: "scene" };
+  }
+
+  private async exportSceneGeometry(document: BrowserSceneDocument, format: "glb" | "step" | "stl", scope?: ExportScope) {
+    if (format === "glb") {
+      const source = (scope === "all" || document.scene.visibility.sourceMesh || document.scene.visibility.pointCloud)
+        ? await this.sceneExportSource(document) : undefined;
+      return exportGlbScene(document, scope ?? "visible", source);
+    }
+    const exported = await exportCadScene(document, format, async projectFilePath => {
+      if (!isProjectModelPath(projectFilePath) || !/\.(stp|step)$/i.test(projectFilePath)) throw new Error("The original STEP must be a project file under files/.");
+      const path = await resolveWorkspacePath(this.projectRoot, projectFilePath);
+      return new Blob([new Uint8Array(await readFile(path))]);
+    }, scope);
+    const cad = scope ? scopedCadDocument(document, scope) : document;
+    const groups = cadTriangleGroups(cad.scene);
+    return { ...exported, counts: { sourceFaces: 0, sourcePoints: 0, cadTriangles: groups.reduce((count, group) => count + group.triangles.length, 0), meshes: groups.length } };
+  }
+
+  private selectionSourceAsset?: { key: string; asset: { projectFilePath: string; url: string } };
+
+  private async sceneSelectionAssets<T extends SharedSceneState | CompactSharedSceneState>(scene: T): Promise<T> {
+    await mkdir(this.projectOutputsRoot, { recursive: true });
+    const source = this.session!.document.source;
+    const sourceKey = sceneSourceKey(source);
+    const cloud = this.sharedClouds.get(source.kind === "builtin" ? this.builtinCloudId(source.id) : source.id);
+    if (cloud && /\.glb$/i.test(cloud.name)) {
+      const details = await stat(cloud.path);
+      const key = `${sourceKey}:${details.size}:${details.mtimeMs}:${JSON.stringify(scene.pointCloud.sourceTransform)}`;
+      if (this.selectionSourceAsset?.key !== key) {
+        const loaded = await loadGlbExportSource({ bytes: new Uint8Array(await readFile(cloud.path)), name: cloud.name }, scene.pointCloud.sourceTransform);
+        const position = loaded.geometry.getAttribute("position");
+        const index = loaded.geometry.getIndex();
+        const asset = await writeSelectionAsset(this.projectRoot, {
+          sourceKey, coordinateSpace: "scene", topologyKey: scene.pointCloud.topology?.topologyKey,
+          pointCount: position.count, faceCount: (index?.count ?? 0) / 3,
+          positions: Array.from(position.array), indices: index ? Array.from(index.array) : [],
+          primitives: loaded.instances.map(instance => ({ name: instance.mesh.name, instance: instance.instance,
+            vertexStart: instance.vertexStart, vertexCount: instance.geometry.getAttribute("position").count, faceStart: instance.faceStart, faceCount: instance.faceCount, matrix: instance.matrix.toArray() })),
+        });
+        loaded.geometry.dispose();
+        for (const instance of loaded.instances) instance.geometry.dispose();
+        this.selectionSourceAsset = { key, asset };
+      }
+      scene.pointCloud.geometryAsset = this.selectionSourceAsset.asset;
+    } else if (cloud) {
+      scene.pointCloud.geometryAsset = { url: `/clouds/${encodeURIComponent(source.id)}/${encodeURIComponent(cloud.name)}` };
+    }
+    scene.pointCloud.sourceKey = sourceKey;
+    for (const region of scene.regions) {
+      if (region.membership && region.membership.kind !== "volume") {
+        region.membershipAsset = await writeSelectionAsset(this.projectRoot, { membership: region.membership });
+      }
+    }
+    for (const mesh of scene.meshes) {
+      const original = this.session!.document.scene.meshes.find(candidate => candidate.id === mesh.id)!;
+      mesh.topologyKey = meshTopologyKey(original);
+      mesh.geometryAsset = await writeSelectionAsset(this.projectRoot, { meshId: original.id, topologyKey: mesh.topologyKey,
+        coordinateSpace: "scene", vertices: original.vertices, faces: original.faces,
+        renderedTriangleFaceIds: original.faces.flatMap((face, id) => meshFaceTriangles(original.vertices, face).map(() => id)) });
+    }
+    return scene;
   }
 
   private compactScene(
@@ -6446,34 +6551,17 @@ export class SessionHub {
           });
           return;
         }
-        const body = await this.readJson<{ format?: unknown }>(request, {});
-        if (body.format !== "step" && body.format !== "stl") {
-          this.sendJson(response, 400, {
-            ok: false,
-            error: "CAD export format must be STEP or STL.",
-          });
+        const body = await this.readJson<{ format?: unknown; scope?: unknown }>(request, {});
+        if (!["glb", "step", "stl"].includes(String(body.format)) || (body.scope !== undefined && body.scope !== "visible" && body.scope !== "all")) {
+          this.sendJson(response, 400, { ok: false, error: "Choose GLB, STEP or STL and visible/all scope." });
           return;
         }
-        let exported: Awaited<ReturnType<typeof exportCadScene>>;
+        let exported: Awaited<ReturnType<SessionHub["exportSceneGeometry"]>>;
         try {
-          exported = await exportCadScene(
-            this.session.document,
-            body.format as CadExportFormat,
-            async projectFilePath => {
-              if (!isProjectModelPath(projectFilePath) || !/\.(stp|step)$/i.test(projectFilePath)) {
-                throw new Error("The original STEP must be a project file under files/.");
-              }
-              const path = await this.resolveProjectFile(projectFilePath);
-              const fileRelative = relative(await realpath(this.projectFilesRoot), path);
-              if (isAbsolute(fileRelative) || fileRelative === ".." || fileRelative.startsWith(`..${sep}`)) {
-                throw new Error("The original STEP must be stored in the project files directory.");
-              }
-              return new Blob([new Uint8Array(await readFile(path))]);
-            },
-          );
+          exported = await this.exportSceneGeometry(structuredClone(this.session.document), body.format as "glb" | "step" | "stl", body.scope as ExportScope | undefined);
         } catch (error) {
           console.error(
-            `[CADground workspace ${this.workspaceId}] ${body.format.toUpperCase()} export failed.`,
+            `[CADground workspace ${this.workspaceId}] ${String(body.format).toUpperCase()} export failed.`,
             error,
           );
           this.sendJson(response, 422, {
@@ -6494,7 +6582,7 @@ export class SessionHub {
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Expose-Headers":
             "Content-Disposition, X-CADground-Units",
-          "X-CADground-Units": "millimeters",
+          "X-CADground-Units": exported.extension === "glb" ? "meters" : "millimeters",
         });
         response.end(exported.bytes);
         return;

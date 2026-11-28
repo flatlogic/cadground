@@ -1,3 +1,6 @@
+import { meshFaceTriangles } from "../geometry/meshFaceTriangles";
+import { regionElements } from "../geometry/regionMembership";
+import { decodePointRegionMask, pointRegionMaskHas } from "../geometry/pointRegionMask";
 import { Euler, Quaternion, Vector3 } from "three";
 import type {
   CadgroundSnapshot,
@@ -756,10 +759,8 @@ interface Triangle {
 const meshTriangles = (mesh: MeshState): Triangle[] => {
   const triangles: Triangle[] = [];
   for (const face of mesh.faces) {
-    const a = mesh.vertices[face[0]!]!;
-    for (let index = 1; index < face.length - 1; index += 1) {
-      const b = mesh.vertices[face[index]!]!;
-      const c = mesh.vertices[face[index + 1]!]!;
+    for (const indices of meshFaceTriangles(mesh.vertices, face)) {
+      const [a, b, c] = indices.map(index => mesh.vertices[index]!) as [Vec3, Vec3, Vec3];
       const ab = new Vector3(
         b[0] - a[0],
         b[1] - a[1],
@@ -1404,6 +1405,16 @@ export const evaluateFit = (
   if (cloud.points.length === 0 || cloud.totalPoints === 0) {
     throw new Error("Fit evaluation requires a non-empty point cloud.");
   }
+  const excluded = snapshot.regions.filter(region => region.mode === "exclude").flatMap(region => regionElements(region.membership));
+  const excludedComponents = new Set(excluded.flatMap(item => item.kind === "components" ? item.ids : []));
+  snapshot = { ...snapshot,
+    shapes: snapshot.shapes.filter(shape => !excludedComponents.has(shape.id)),
+    surfaces: snapshot.surfaces.filter(surface => !excludedComponents.has(surface.id)),
+    meshes: snapshot.meshes.filter(mesh => !excludedComponents.has(mesh.id)).map(mesh => {
+      const masks = excluded.flatMap(item => item.kind === "mesh-face-mask" && item.meshId === mesh.id ? [decodePointRegionMask(item.data, item.faceCount)] : []);
+      return masks.length ? { ...mesh, faces: mesh.faces.filter((_, id) => !masks.some(mask => pointRegionMaskHas(mask, id))) } : mesh;
+    }).filter(mesh => mesh.faces.length > 0),
+  };
   const spacing = estimatePointSpacing(cloud.points);
   const diagonal = cloudDiagonal(cloud.points);
   const options = resolvedOptions(requestedOptions);

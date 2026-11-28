@@ -91,11 +91,13 @@ export const sourceMeshSupport = (
   source: Object3D,
   focus?: SpatialVolume,
   exclusions: SpatialVolume[] = [],
+  includeFace?: (faceId: number) => boolean,
 ): TriangleDistanceIndex => {
   const focusPlanes = focus ? volumePlanes(focus) : [];
   const exclusionPlanes = exclusions.map(volumePlanes);
   const triangles: TriangleVertices[] = [];
   source.updateWorldMatrix(true, true);
+  let sourceFaceId = 0;
   source.traverse((object) => {
     if (
       !(object instanceof Mesh) &&
@@ -129,6 +131,10 @@ export const sourceMeshSupport = (
         );
       }
       for (let index = 0; index < indexCount; index += 3) {
+        const faceId = sourceFaceId++;
+        if (includeFace && !includeFace(faceId)) {
+          continue;
+        }
         let polygon = [0, 1, 2].map(
           (offset) =>
             vertices[indices?.getX(index + offset) ?? index + offset]!,

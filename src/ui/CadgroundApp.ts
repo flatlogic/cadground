@@ -1,3 +1,7 @@
+import type { PointRegionPatch, RegionSelection } from "../core/types";
+import { regionElements, regionMembershipCounts, regionMaskCount, meshTopologyKey, regionVolumeExclusions, validateRegionMembership } from "../geometry/regionMembership";
+import { regionHitKey, type RegionHit, type RegionBrushTargets } from "../viewer/regionPicking";
+import { sourceTopologyKey } from "../geometry/sourceGeometry";
 import { documentationLink } from "./documentationLink";
 import brandMark from "../design-system/assets/cadground-mark.svg";
 import { meshGeometryBounds, unionGeometryBounds } from "../geometry/bounds";
@@ -118,7 +122,7 @@ import {
   normalizeWorkspaceId,
   urlForWorkspace,
 } from "../workspaces";
-import { Box3, Euler, Matrix4, Vector3 } from "three";
+import { Box3, Euler, Matrix4, Vector3, type BufferGeometry } from "three";
 
 const MAX_PICTURE_CARDS = 20;
 const MAX_RETAINED_PICTURES = 300;
@@ -158,13 +162,13 @@ type RegionBrushOperation = "add" | "remove" | "navigate";
 
 interface RegionBrushStroke {
   selected: boolean;
-  pointIds: number[];
+  hits: RegionHit[];
 }
 
 interface RegionBrushDraft {
   name: string;
-  mask: Uint8Array;
-  selectedPointCount: number;
+  hits: Map<string, RegionHit>;
+  targets: RegionBrushTargets;
   operation: RegionBrushOperation;
   radius: number;
   strokes: RegionBrushStroke[];
@@ -173,7 +177,7 @@ interface RegionBrushDraft {
     lastClientX: number;
     lastClientY: number;
     selected: boolean;
-    changedPointIds: number[];
+    changedHits: RegionHit[];
   };
 }
 
@@ -1023,7 +1027,7 @@ export class CadgroundApp {
                   id="start-region-brush"
                   type="button"
                   aria-pressed="false"
-                  title="Paint an exact persistent point-cloud region"
+                  title="Mark points, mesh faces and CAD components"
                 >
                   <span aria-hidden="true">◌</span> Mark region
                 </button>
@@ -1140,7 +1144,7 @@ export class CadgroundApp {
               >
                 <div class="bounding-box-draft-heading">
                   <div>
-                    <span>Exact point evidence</span>
+                    <span>Exact geometry selection</span>
                     <strong>Brush region</strong>
                   </div>
                   <strong id="region-brush-point-count">0 points</strong>
@@ -1165,6 +1169,12 @@ export class CadgroundApp {
                     Navigate
                   </button>
                 </div>
+                <div class="region-brush-modes" role="group" aria-label="Selection targets">
+                  <label><input type="checkbox" data-region-target="points" /> Points</label>
+                  <label><input type="checkbox" data-region-target="faces" /> Mesh faces</label>
+                  <label><input type="checkbox" data-region-target="components" /> CAD components</label>
+                </div>
+                <label><input id="region-brush-through" type="checkbox" /> Select through</label>
                 <label for="region-brush-radius">
                   Brush radius · <span id="region-brush-radius-value">18 px</span>
                   <input
@@ -1290,11 +1300,16 @@ export class CadgroundApp {
                   <select
                     id="export-format"
                     aria-label="Export format"
-                    title="STEP is the default interoperable CAD format. STL is a tessellated fallback."
+                    title="GLB includes the textured scan and CAD. STEP and STL include CAD geometry."
                   >
+                    <option value="glb">Textured GLB (.glb)</option>
                     <option value="step">STEP (.step)</option>
                     <option value="stl">STL (.stl)</option>
                     <option value="json">CADground (.json)</option>
+                  </select>
+                  <select id="export-scope" aria-label="Export scope">
+                    <option value="visible">Visible geometry</option>
+                    <option value="all">All eligible geometry</option>
                   </select>
                   <button
                     id="export-scene"
@@ -1493,7 +1508,7 @@ export class CadgroundApp {
                   <label>Purpose
                     <select id="region-mode">
                       <option value="inspect">Reference / inspect</option>
-                      <option value="exclude">Exclude as noise</option>
+                      <option value="exclude">Exclude from fitting</option>
                     </select>
                   </label>
                   <label>Reason
@@ -1517,12 +1532,19 @@ export class CadgroundApp {
                     <label>Purpose
                       <select id="selected-region-mode">
                         <option value="inspect">Reference / inspect</option>
-                        <option value="exclude">Exclude as noise</option>
+                        <option value="exclude">Exclude from fitting</option>
                       </select>
                     </label>
                     <label>Reason
                       <input id="selected-region-reason" type="text" maxlength="500" />
                     </label>
+                  </div>
+                  <label>Assign selected geometry to
+                    <select id="region-owner"><option value="">New object</option></select>
+                  </label>
+                  <div class="action-row">
+                    <button id="assign-region" type="button">Assign to object</button>
+                    <button id="unassign-region" type="button">Unassign</button>
                   </div>
                   <div class="action-row">
                     <button id="update-region" type="button">Save region</button>
@@ -2019,6 +2041,17 @@ export class CadgroundApp {
         this.renderRegionBrushDraft();
       },
     );
+    for (const input of this.root.querySelectorAll<HTMLInputElement>("[data-region-target], #region-brush-through")) {
+      input.addEventListener("change", () => {
+        if (!this.regionBrushDraft) {
+          return;
+        }
+        this.finishRegionBrushStroke();
+        const target = input.dataset.regionTarget as "points" | "faces" | "components" | undefined;
+        this.regionBrushDraft.targets[target ?? "through"] = input.checked;
+        this.renderRegionBrushDraft();
+      });
+    }
     this.element("#undo-region-brush-stroke").addEventListener(
       "click",
       () => this.undoRegionBrushStroke(),
@@ -2349,7 +2382,7 @@ export class CadgroundApp {
         );
         this.selectRegion(region.id);
         this.showNotice(
-          `${region.id} created with ${region.eligiblePointCount.toLocaleString()} eligible points.`,
+          `${region.id} created with ${this.regionCountLabel(region)}.`,
         );
       } catch (error) {
         this.showNotice(
@@ -2383,6 +2416,33 @@ export class CadgroundApp {
           true,
         );
       }
+    });
+    this.element("#assign-region").addEventListener("click", () => {
+      try {
+        const region = this.engine.snapshot().regions.find(region => region.id === this.selectedRegionId);
+        if (!region) throw new Error("Select a region first.");
+        const ownerId = this.element<HTMLSelectElement>("#region-owner").value;
+        const owner = this.engine.snapshot().objects.find(object => object.id === ownerId);
+        if (owner) {
+          this.bindObjectRegions(owner.id, [...new Set([...(owner.sourceRegionIds ?? []), region.id])]);
+        } else {
+          const id = `object-${crypto.randomUUID().slice(0, 8)}`;
+          this.createSceneObjectFromRegions({ id, name: region.name, class: "unresolved", visibility: "partial", evidence: "observed", confidence: 1,
+            representation: "source-topology", surfacePolicy: "not-applicable", validationRule: "Preserve selected source geometry.",
+            relationships: [], status: "planned", componentIds: [], sourceRegionIds: [region.id], color: "#1689a2", visible: true });
+        }
+        this.showNotice("Selected geometry assigned. Use the object's eye control to hide or restore it.");
+      } catch (error) { this.showNotice(error instanceof Error ? error.message : "Could not assign the region.", true); }
+    });
+    this.element("#unassign-region").addEventListener("click", () => {
+      try {
+        for (const object of this.engine.snapshot().objects) {
+          if (object.sourceRegionIds?.includes(this.selectedRegionId!)) {
+            this.bindObjectRegions(object.id, object.sourceRegionIds.filter(id => id !== this.selectedRegionId));
+          }
+        }
+        this.showNotice("Selected geometry is unassigned and visible again.");
+      } catch (error) { this.showNotice(error instanceof Error ? error.message : "Could not unassign the region.", true); }
     });
     this.element("#update-region").addEventListener("click", async () => {
       if (!this.selectedRegionId) {
@@ -2570,7 +2630,7 @@ export class CadgroundApp {
         .map(
           (region) =>
             new Option(
-              `${region.name} · ${region.id} · ${region.eligiblePointCount.toLocaleString()} eligible points`,
+              `${region.name} · ${region.id} · ${this.regionCountLabel(region)}`,
               region.id,
             ),
         ),
@@ -2762,13 +2822,18 @@ export class CadgroundApp {
       for (const region of snapshot.regions) {
         regionSelect.add(
           new Option(
-            `${region.mode === "exclude" ? "Excluded · " : ""}${region.name} · ${region.id} · ${region.eligiblePointCount.toLocaleString()} eligible points`,
+            `${region.mode === "exclude" ? "Excluded · " : ""}${region.name} · ${region.id} · ${this.regionCountLabel(region)}`,
             region.id,
           ),
         );
       }
     }
     regionSelect.value = this.selectedRegionId ?? "";
+    const regionOwner = this.element<HTMLSelectElement>("#region-owner");
+    const ownerValue = regionOwner.value;
+    regionOwner.replaceChildren(new Option("New object", ""));
+    for (const object of snapshot.objects) regionOwner.add(new Option(object.name, object.id));
+    regionOwner.value = ownerValue;
     const selectedRegion = snapshot.regions.find(
       (region) => region.id === this.selectedRegionId,
     );
@@ -2777,9 +2842,9 @@ export class CadgroundApp {
     this.setText(
       "#region-summary",
       selectedRegion
-        ? `${selectedRegion.name} · ${selectedRegion.id} contains ${selectedRegion.sourcePointCount.toLocaleString()} source / ${selectedRegion.eligiblePointCount.toLocaleString()} eligible points` +
-            (selectedRegion.membership?.kind === "point-mask"
-              ? " from a persisted visible-surface brush"
+        ? `${selectedRegion.name} · ${selectedRegion.id} contains ${this.regionCountLabel(selectedRegion)}` +
+            (selectedRegion.membership && selectedRegion.membership.kind !== "volume"
+              ? " in an exact saved selection"
               : " inside its oriented volume") +
             (selectedRegion.mode === "exclude"
               ? ` and is excluded from fitting: ${selectedRegion.reason}`
@@ -2806,10 +2871,8 @@ export class CadgroundApp {
       const exact = selectedRegion.membership?.kind === "point-mask";
       const modeInput =
         this.element<HTMLSelectElement>("#selected-region-mode");
-      modeInput.disabled = exact;
-      modeInput.title = exact
-        ? "Brushed regions remain inspection regions until exact exclusion semantics are implemented."
-        : "";
+      modeInput.disabled = false;
+      modeInput.title = "Exclusion affects fitting; visibility is controlled by the owning object.";
     }
     this.setText(
       "#selected-object-id",
@@ -3054,6 +3117,7 @@ export class CadgroundApp {
         "#inventory-item-status",
       ).value as SceneObjectStatus,
       componentIds: [...(existing?.componentIds ?? [])],
+      sourceRegionIds: existing?.sourceRegionIds ? [...existing.sourceRegionIds] : undefined,
       inferredComponentIds: existing?.inferredComponentIds
         ? [...existing.inferredComponentIds]
         : undefined,
@@ -4623,6 +4687,10 @@ export class CadgroundApp {
     const migrated = structuredClone(snapshot);
     let invalidatedEvidenceCount = 0;
     for (const region of migrated.regions) {
+      if (regionElements(region.membership).some(item => item.kind === "point-mask" || item.kind === "face-mask") &&
+          (region.membership?.kind === "selection" || migrated.objects.some(object => object.sourceRegionIds?.includes(region.id)))) {
+        throw new Error(`The source point index changed. Exact selection ${region.id} cannot be reused; reopen its original source or explicitly remove the selection first.`);
+      }
       if (region.membership?.kind === "point-mask") {
         region.membership = { kind: "volume" };
         invalidatedEvidenceCount += 1;
@@ -5084,6 +5152,7 @@ export class CadgroundApp {
         snapshotToRestore,
         source,
         pointCloud.pointCount,
+        geometry,
       );
       this.pointCloud = pointCloud;
       this.viewer.setSourceMesh();
@@ -5176,9 +5245,11 @@ export class CadgroundApp {
         snapshotToRestore,
         source,
         pointCloud.pointCount,
+        cloud.geometry,
       );
       this.pointCloud = pointCloud;
-      this.viewer.setSourceMesh(cloud.sourceMesh);
+      this.viewer.clearPointCloud();
+      this.viewer.setSourceMesh(cloud.sourceMesh, snapshotToRestore);
       this.viewer.setPointCloud(cloud.geometry, snapshotToRestore);
       this.setText("#cloud-name", cloud.name);
       const faceCount = this.pointCloud.topology?.faceCount ?? 0;
@@ -5353,10 +5424,16 @@ export class CadgroundApp {
   getSharedSceneState(
     snapshot = this.engine.snapshot(),
   ): SharedSceneState {
+    const sourceGeometry = this.viewer.sourceGeometrySummary();
     return {
       ...snapshot,
       coordinates: structuredClone(COORDINATES),
-      pointCloud: structuredClone(this.pointCloud),
+      pointCloud: {
+        ...structuredClone(this.pointCloud),
+        sourceKey: this.sceneKey(this.sceneSource),
+        topology: { kind: sourceGeometry.faceCount ? "triangle-mesh" : "points", faceCount: sourceGeometry.faceCount, topologyKey: sourceGeometry.topologyKey },
+        sourceTransform: sourceGeometry.sourceTransform,
+      },
     };
   }
 
@@ -5511,11 +5588,20 @@ export class CadgroundApp {
   }
 
   async getScenePointAsset(query?: {
+    regionId?: string;
+    applyExclusions?: boolean;
     volume?: SpatialVolume;
     exclusions?: SpatialVolume[];
     pointIds?: number[];
   }): Promise<PointGeometryAsset> {
     const hasQuery = query !== undefined;
+    if (this.copcStream && query && (query.regionId || this.engine.snapshot().regions.some(region => region.mode === "exclude" && region.membership && region.membership.kind !== "volume"))) {
+      throw new Error("Exact region/exclusion queries are not supported for progressive COPC; spatial queries remain available.");
+    }
+    if (query && !this.copcStream) {
+      const asset = await this.ensureScenePointAsset();
+      return { ...asset, selectedPointIds: this.viewer.querySourcePointIds(query) };
+    }
     if (
       hasQuery &&
       this.copcStream
@@ -5822,10 +5908,11 @@ export class CadgroundApp {
       return this.viewer.evaluateFit(options, droneId);
     }
     const snapshot = this.engine.snapshot();
+    if (snapshot.regions.some(region => region.membership && region.membership.kind !== "volume" && (region.mode === "exclude" || (snapshot.drones ?? []).some(drone => drone.focus?.regionId === region.id)))) {
+      throw new Error("Exact selection/exclusion fitting is not supported for progressive COPC.");
+    }
     const drone = droneId ? this.engine.getDrone(droneId) : undefined;
-    const exclusions = snapshot.regions
-      .filter(({ mode }) => mode === "exclude")
-      .map(({ volume }) => structuredClone(volume));
+    const exclusions = regionVolumeExclusions(snapshot.regions).map(({ volume }) => structuredClone(volume));
     const sampleLimit = options.cloudSampleLimit ?? 30_000;
     const sampled = await this.requestCopcSample(
       drone?.focus?.volume,
@@ -5938,57 +6025,79 @@ export class CadgroundApp {
     name?: string,
     membership?: PointRegionMembership,
   ): Promise<PointRegionState> {
-    const exclusions = this.engine
-      .snapshot()
-      .regions.filter(({ mode: regionMode }) => regionMode === "exclude")
-      .map(({ volume: exclusion }) => exclusion)
-      .concat(mode === "exclude" ? [volume] : []);
-    let resolvedVolume = volume;
-    let sourcePointCount: number;
-    let eligiblePointCount: number;
-    if (membership?.kind === "point-mask") {
+    if (membership && membership.kind !== "volume") {
       this.validatePointRegionMembership(membership);
-      const summary = this.viewer.summarizePointRegionMask(
-        decodePointRegionMask(
-          membership.data,
-          membership.pointCloudPointCount,
-        ),
-        exclusions,
-      );
-      resolvedVolume = summary.volume;
-      sourcePointCount = summary.sourcePointCount;
-      eligiblePointCount = summary.eligiblePointCount;
-    } else {
-      const counts = await this.countPointsInVolume(volume, exclusions);
-      sourcePointCount = counts.sourcePointCount;
-      eligiblePointCount = counts.eligiblePointCount;
-    }
-    const region = this.engine.addRegion(
-      resolvedVolume,
-      sourcePointCount,
-      eligiblePointCount,
-      mode,
-      reason,
-      name,
-      membership ?? { kind: "volume" },
-    );
-    if (mode === "exclude") {
+      const summary = this.viewer.summarizeRegionMembership(membership);
+      const region = this.engine.addRegion(summary.volume, summary.sourcePointCount, mode === "exclude" ? 0 : summary.eligiblePointCount, mode, reason, name, membership);
       await this.refreshPointRegionCounts();
-      return this.engine.snapshot().regions.find(
-        ({ id }) => id === region.id,
-      )!;
+      return this.engine.snapshot().regions.find(candidate => candidate.id === region.id)!;
     }
-    return region;
+    const exclusions = regionVolumeExclusions(this.engine.snapshot().regions).map(region => region.volume)
+      .concat(mode === "exclude" ? [volume] : []);
+    const counts = await this.countPointsInVolume(volume, exclusions);
+    const region = this.engine.addRegion(volume, counts.sourcePointCount, counts.eligiblePointCount, mode, reason, name, { kind: "volume" });
+    await this.refreshPointRegionCounts();
+    return this.engine.snapshot().regions.find(candidate => candidate.id === region.id)!;
+  }
+
+  private regionCountLabel(region: PointRegionState): string {
+    if (!region.membership || region.membership.kind === "volume") return `${region.eligiblePointCount.toLocaleString()} eligible points`;
+    const count = regionMembershipCounts(region.membership);
+    return `${count.points.toLocaleString()} points · ${count.faces.toLocaleString()} faces · ${count.components} CAD components`;
+  }
+
+  private prepareRegionBindings(ids: string[]): void {
+    for (const id of ids) {
+      const region = this.engine.snapshot().regions.find(region => region.id === id);
+      if (!region) throw new Error(`Unknown region ${id}.`);
+      const membership = this.viewer.regionOwnershipMembership(region, this.sceneKey(this.sceneSource));
+      if (JSON.stringify(membership) !== JSON.stringify(region.membership)) {
+        this.engine.updateRegion(id, { membership });
+      }
+    }
+  }
+
+  createSceneObjectFromRegions(object: SceneObjectState): SceneObjectState {
+    this.prepareRegionBindings(object.sourceRegionIds ?? []);
+    return this.engine.createObject(object);
+  }
+
+  bindObjectRegions(id: string, ids: string[], patch: Partial<Omit<SceneObjectState, "id">> = {}): SceneObjectState {
+    this.prepareRegionBindings(ids);
+    return this.engine.updateObject(id, { ...patch, sourceRegionIds: ids });
+  }
+
+  async addSelectedRegion(selection: RegionSelection, options: { name?: string; mode?: PointRegionMode; reason?: string }): Promise<PointRegionState> {
+    const membership = this.viewer.resolveRegionSelection(selection, this.sceneKey(this.sceneSource));
+    const summary = this.viewer.summarizeRegionMembership(membership);
+    return this.addPointRegion(summary.volume, options.mode, options.reason, options.name, membership);
+  }
+
+  async updateSelectedRegion(id: string, patch: PointRegionPatch, selection?: RegionSelection): Promise<PointRegionState> {
+    if (selection) {
+      const membership = this.viewer.resolveRegionSelection(selection, this.sceneKey(this.sceneSource));
+      const summary = this.viewer.summarizeRegionMembership(membership);
+      patch = { ...patch, membership, volume: summary.volume, sourcePointCount: summary.sourcePointCount, eligiblePointCount: summary.eligiblePointCount };
+    } else if (patch.volume) {
+      const counts = await this.countPointsInVolume(patch.volume, regionVolumeExclusions(this.engine.snapshot().regions).map(region => region.volume));
+      patch = { ...patch, membership: { kind: "volume" }, ...counts };
+    }
+    return this.updatePointRegion(id, patch);
   }
 
   async updatePointRegion(
     id: string,
-    patch: {
-      mode: PointRegionMode;
-      reason?: string;
-      name?: string;
-    },
+    patch: PointRegionPatch,
   ): Promise<PointRegionState> {
+    const snapshot = this.engine.snapshot();
+    if ((patch.membership || patch.volume) && snapshot.objects.some(object => object.sourceRegionIds?.includes(id))) {
+      const current = snapshot.regions.find(region => region.id === id);
+      if (!current) {
+        throw new Error(`Unknown region ${id}.`);
+      }
+      const membership = this.viewer.regionOwnershipMembership({ ...current, ...patch }, this.sceneKey(this.sceneSource));
+      patch = { ...patch, membership, ...this.viewer.summarizeRegionMembership(membership) };
+    }
     const region = this.engine.updateRegion(id, patch);
     await this.refreshPointRegionCounts();
     return this.engine.snapshot().regions.find(
@@ -6030,21 +6139,12 @@ export class CadgroundApp {
 
   private async refreshPointRegionCounts(): Promise<void> {
     const snapshot = this.engine.snapshot();
-    const exclusions = snapshot.regions
-      .filter(({ mode }) => mode === "exclude")
-      .map(({ volume }) => volume);
+    const exclusions = regionVolumeExclusions(snapshot.regions).map(region => region.volume);
     for (const region of snapshot.regions) {
-      const counts = region.membership?.kind === "point-mask"
-        ? this.viewer.summarizePointRegionMask(
-            this.decodeRegionPointMask(region),
-            exclusions,
-          )
+      const counts = region.membership && region.membership.kind !== "volume"
+        ? this.viewer.summarizeRegionMembership(region.membership)
         : await this.countPointsInVolume(region.volume, exclusions);
-      this.engine.updateRegionCounts(
-        region.id,
-        counts.sourcePointCount,
-        counts.eligiblePointCount,
-      );
+      this.engine.updateRegionCounts(region.id, counts.sourcePointCount, region.mode === "exclude" ? 0 : counts.eligiblePointCount);
     }
   }
 
@@ -6480,15 +6580,14 @@ export class CadgroundApp {
         "Run regional Poisson only on an inspect region, not a noise exclusion.",
       );
     }
-    const exclusions = snapshot.regions
-      .filter(({ mode }) => mode === "exclude")
-      .map(({ volume }) => structuredClone(volume));
+    const exclusions = regionVolumeExclusions(snapshot.regions).map(({ volume }) => structuredClone(volume));
     const originalSceneKey = this.sceneKey(this.sceneSource);
     this.poissonRunning = true;
     try {
       const exported = this.viewer.exportPointCloudPositions({
         volume: region?.volume,
         exclusionVolumes: exclusions,
+        regionId: region?.id,
       });
       const sampled = exported.positions.length / 3;
       const scope = region ? `${region.id}` : "the scene";
@@ -6750,12 +6849,14 @@ export class CadgroundApp {
         "Reconstruct an inspect region, not a noise exclusion.",
       );
     }
-    const exclusionVolumes = snapshot.regions
-      .filter(({ mode }) => mode === "exclude")
-      .map(({ volume }) => structuredClone(volume));
+    if (regionElements(region.membership).some(item => item.kind === "components" || item.kind === "mesh-face-mask")) {
+      throw new Error("Reconstruction requires a source-only region. Use already selected CAD components directly, or mark the source separately.");
+    }
+    const exclusionVolumes = regionVolumeExclusions(snapshot.regions).map(({ volume }) => structuredClone(volume));
     const sourceMesh = this.viewer.exportIndexedPointCloudMesh({
       volume: region.volume,
       exclusionVolumes,
+      membership: region.membership,
     });
     const meshName =
       request.name?.trim() ||
@@ -6792,10 +6893,14 @@ export class CadgroundApp {
             reference: false,
             reconstruction: {
               method: "source-topology",
+              sourceFaceIds: sourceMesh.sourceFaceIds,
+              sourcePointIds: sourceMesh.sourcePointIds,
+              sourceKey: this.sceneKey(this.sceneSource),
+              sourceTopologyKey: this.viewer.sourceGeometrySummary().topologyKey,
               scope: "local",
               regionId: region.id,
               scopeFraction:
-                region.sourcePointCount / this.pointCloud.pointCount,
+                sourceMesh.vertices.length / this.pointCloud.pointCount,
             },
           })
         : this.engine.addMesh(
@@ -6805,10 +6910,14 @@ export class CadgroundApp {
             false,
             {
               method: "source-topology",
+              sourceFaceIds: sourceMesh.sourceFaceIds,
+              sourcePointIds: sourceMesh.sourcePointIds,
+              sourceKey: this.sceneKey(this.sceneSource),
+              sourceTopologyKey: this.viewer.sourceGeometrySummary().topologyKey,
               scope: "local",
               regionId: region.id,
               scopeFraction:
-                region.sourcePointCount / this.pointCloud.pointCount,
+                sourceMesh.vertices.length / this.pointCloud.pointCount,
             },
           );
       this.engine.setVisibility({
@@ -7242,6 +7351,7 @@ export class CadgroundApp {
   private async exportCurrentScene(): Promise<void> {
     const button = this.element<HTMLButtonElement>("#export-scene");
     const format = this.element<HTMLSelectElement>("#export-format").value as
+      | "glb"
       | "step"
       | "stl"
       | "json";
@@ -7250,7 +7360,7 @@ export class CadgroundApp {
     button.textContent = "Preparing…";
     try {
       let blob: Blob;
-      let extension: "step" | "stl" | "json";
+      let extension: "glb" | "step" | "stl" | "json";
       if (format === "json") {
         blob = new Blob(
           [
@@ -7265,7 +7375,7 @@ export class CadgroundApp {
         const response = await fetch(this.hubUrl("/cad-exports"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ format }),
+          body: JSON.stringify({ format, scope: this.element<HTMLSelectElement>("#export-scope").value }),
         });
         if (!response.ok) {
           const body = (await response.json()) as { error?: string };
@@ -7294,7 +7404,7 @@ export class CadgroundApp {
       this.showNotice(
         extension === "json"
           ? "Complete editable scene JSON downloaded."
-          : `${extension.toUpperCase()} downloaded in millimeters.`,
+          : `${extension.toUpperCase()} downloaded in ${extension === "glb" ? "meters (Y up)" : "millimeters"}.`,
       );
     } catch (error) {
       console.error(`Could not export the scene as ${format}.`, error);
@@ -7461,19 +7571,17 @@ export class CadgroundApp {
   private validatePointRegionMembership(
     membership: PointRegionMembership,
   ): void {
-    if (membership.kind === "volume") {
-      return;
-    }
+    validateRegionMembership(membership);
     const sourceKey = this.sceneKey(this.sceneSource);
-    if (membership.sourceKey !== sourceKey) {
-      throw new Error(
-        `Point-region mask belongs to ${membership.sourceKey}, not ${sourceKey}.`,
-      );
-    }
-    if (membership.pointCloudPointCount !== this.pointCloud.pointCount) {
-      throw new Error(
-        `Point-region mask belongs to a ${membership.pointCloudPointCount.toLocaleString()}-point cloud, not the loaded ${this.pointCloud.pointCount.toLocaleString()}-point cloud.`,
-      );
+    for (const item of regionElements(membership)) {
+      if (item.kind === "point-mask" || item.kind === "face-mask") {
+        if (item.sourceKey !== sourceKey) {
+          throw new Error(`Region belongs to ${item.sourceKey}, not ${sourceKey}.`);
+        }
+      }
+      if (item.kind === "point-mask" && item.pointCloudPointCount !== this.pointCloud.pointCount) {
+        throw new Error("Region point count does not match the loaded source.");
+      }
     }
   }
 
@@ -7481,22 +7589,26 @@ export class CadgroundApp {
     snapshot: CadgroundSnapshot,
     source: BrowserSceneSource,
     pointCount: number,
+    geometry?: BufferGeometry,
   ): void {
     const sourceKey = this.sceneKey(source);
+    const topology = geometry ? {
+      faceCount: (geometry.index?.count ?? 0) / 3,
+      topologyKey: geometry.index ? sourceTopologyKey(geometry) : undefined,
+    } : this.viewer.sourceGeometrySummary();
     for (const region of snapshot.regions ?? []) {
-      const membership = region.membership;
-      if (!membership || membership.kind !== "point-mask") {
-        continue;
-      }
-      if (membership.sourceKey !== sourceKey) {
-        throw new Error(
-          `${region.id} belongs to ${membership.sourceKey}, not ${sourceKey}.`,
-        );
-      }
-      if (membership.pointCloudPointCount !== pointCount) {
-        throw new Error(
-          `${region.id} belongs to a ${membership.pointCloudPointCount.toLocaleString()}-point cloud, but ${sourceKey} has ${pointCount.toLocaleString()} loaded points.`,
-        );
+      for (const membership of regionElements(region.membership)) {
+        if (membership.kind === "point-mask" || membership.kind === "face-mask") {
+          if (membership.sourceKey !== sourceKey) {
+            throw new Error(`${region.id} belongs to ${membership.sourceKey}, not ${sourceKey}.`);
+          }
+        }
+        if (membership.kind === "point-mask" && membership.pointCloudPointCount !== pointCount) {
+          throw new Error(`${region.id} point count does not match ${sourceKey}.`);
+        }
+        if (membership.kind === "face-mask" && (membership.faceCount !== topology.faceCount || membership.topologyKey !== topology.topologyKey)) {
+          throw new Error(`${region.id} face topology does not match ${sourceKey}. Reload its original source or replace the selection.`);
+        }
       }
     }
     for (const object of snapshot.objects ?? []) {
@@ -7574,32 +7686,27 @@ export class CadgroundApp {
     if (this.boundingBoxDraft) {
       this.cancelBoundingBoxDraft(false);
     }
+    const snapshot = this.engine.snapshot();
     const pointCount = this.viewer.getPointCloudPointCount();
-    if (pointCount === 0) {
-      this.showNotice("Load a point cloud before brushing a region.", true);
+    const hasCad = snapshot.shapes.length + snapshot.surfaces.length + snapshot.meshes.length > 0;
+    if (pointCount === 0 && !this.viewer.hasSourceMesh() && !hasCad) {
+      this.showNotice("Load a mesh, point cloud or CAD model before marking a region.", true);
       return;
     }
-    const sequence = this.engine.snapshot().regions.length + 1;
+    const sequence = snapshot.regions.length + 1;
     this.regionBrushDraft = {
-      name: `Brushed region ${sequence}`,
-      mask: createPointRegionMask(pointCount),
-      selectedPointCount: 0,
-      operation: "add",
-      radius: 18,
-      strokes: [],
+      name: `Marked region ${sequence}`,
+      hits: new Map(),
+      targets: { points: snapshot.visibility.pointCloud && pointCount > 0, faces: true, components: true, through: false },
+      operation: "add", radius: 18, strokes: [],
     };
-    this.viewer.beginRegionBrushPreview();
+    this.viewer.setRegionDraftMembership({ kind: "selection", items: [] });
     this.viewer.setRegionBrushInteractionActive(true);
-    this.engine.setVisibility({ sourceMesh: false, pointCloud: true });
     this.engine.selectObject(undefined);
     this.hidePointPick();
     this.closeSceneObjectEditor();
     this.renderRegionBrushDraft();
-    this.showNotice(
-      "Brush mode active. Paint visible points, then navigate and continue from other views.",
-      false,
-      5_000,
-    );
+    this.showNotice("Mark points, mesh faces or CAD components. Selected geometry is highlighted.", false, 5_000);
   }
 
   private setRegionBrushOperation(
@@ -7630,7 +7737,7 @@ export class CadgroundApp {
       lastClientX: event.clientX,
       lastClientY: event.clientY,
       selected: draft.operation === "add",
-      changedPointIds: [],
+      changedHits: [],
     };
     this.positionRegionBrushCursor(event.clientX, event.clientY);
     try {
@@ -7691,29 +7798,30 @@ export class CadgroundApp {
     if (!draft || !stroke) {
       return;
     }
-    const pointIds = this.viewer.pickViewportPointsInCircle(
-      clientX,
-      clientY,
-      draft.radius,
-    );
-    const changedPointIds: number[] = [];
-    for (const pointId of pointIds) {
-      if (
-        !setPointRegionMaskPoint(draft.mask, pointId, stroke.selected)
-      ) {
+    const hits = this.viewer.pickViewportRegion(clientX, clientY, draft.radius, draft.targets);
+    let changed = false;
+    for (const hit of hits) {
+      const key = regionHitKey(hit);
+      if (draft.hits.has(key) === stroke.selected) {
         continue;
       }
-      changedPointIds.push(pointId);
-      stroke.changedPointIds.push(pointId);
-      draft.selectedPointCount += stroke.selected ? 1 : -1;
+      if (stroke.selected) {
+        draft.hits.set(key, hit);
+      } else {
+        draft.hits.delete(key);
+      }
+      stroke.changedHits.push(hit);
+      changed = true;
     }
-    if (changedPointIds.length > 0) {
-      this.viewer.updateRegionBrushPreview(
-        changedPointIds,
-        stroke.selected,
-      );
+    if (changed) {
+      this.refreshRegionBrushHighlight();
       this.renderRegionBrushDraft();
     }
+  }
+
+  private refreshRegionBrushHighlight(): void {
+    const draft = this.regionBrushDraft;
+    this.viewer.setRegionDraftMembership(draft ? this.viewer.regionMembershipFromHits([...draft.hits.values()], this.sceneKey(this.sceneSource)) : undefined);
   }
 
   private finishRegionBrushStroke(): void {
@@ -7722,10 +7830,10 @@ export class CadgroundApp {
     if (!draft || !stroke) {
       return;
     }
-    if (stroke.changedPointIds.length > 0) {
+    if (stroke.changedHits.length > 0) {
       draft.strokes.push({
         selected: stroke.selected,
-        pointIds: stroke.changedPointIds,
+        hits: stroke.changedHits,
       });
     }
     draft.activeStroke = undefined;
@@ -7738,21 +7846,14 @@ export class CadgroundApp {
     if (!draft || !stroke) {
       return;
     }
-    const selected = !stroke.selected;
-    for (const pointId of stroke.pointIds) {
-      const changed = setPointRegionMaskPoint(
-        draft.mask,
-        pointId,
-        selected,
-      );
-      if (!changed) {
-        throw new Error(
-          "Point-region stroke history no longer matches the draft mask.",
-        );
+    for (const hit of stroke.hits) {
+      if (stroke.selected) {
+        draft.hits.delete(regionHitKey(hit));
+      } else {
+        draft.hits.set(regionHitKey(hit), hit);
       }
-      draft.selectedPointCount += selected ? 1 : -1;
     }
-    this.viewer.updateRegionBrushPreview(stroke.pointIds, selected);
+    this.refreshRegionBrushHighlight();
     this.renderRegionBrushDraft();
   }
 
@@ -7761,11 +7862,10 @@ export class CadgroundApp {
     if (!draft) {
       return;
     }
-    draft.mask.fill(0);
-    draft.selectedPointCount = 0;
+    draft.hits.clear();
     draft.strokes = [];
     draft.activeStroke = undefined;
-    this.viewer.beginRegionBrushPreview();
+    this.refreshRegionBrushHighlight();
     this.renderRegionBrushDraft();
   }
 
@@ -7775,7 +7875,7 @@ export class CadgroundApp {
     }
     this.regionBrushDraft = undefined;
     this.viewer.setRegionBrushInteractionActive(false);
-    this.viewer.clearRegionBrushPreview();
+    this.viewer.setRegionDraftMembership(undefined);
     this.hideRegionBrushCursor();
     this.renderRegionBrushDraft();
     if (showNotice) {
@@ -7788,69 +7888,25 @@ export class CadgroundApp {
     if (!draft) {
       return;
     }
-    if (draft.activeStroke) {
-      this.finishRegionBrushStroke();
-    }
+    this.finishRegionBrushStroke();
     const name = draft.name.trim();
-    if (!name) {
-      this.showNotice("Give the brushed region a name first.", true);
-      this.element<HTMLInputElement>("#region-brush-name").focus();
+    if (!name || draft.hits.size === 0) {
+      this.showNotice("Name the region and mark at least one point, face or CAD component.", true);
       return;
     }
-    if (draft.selectedPointCount === 0) {
-      this.showNotice("Brush at least one visible point first.", true);
-      return;
-    }
-
     try {
-      const exclusions = this.engine
-        .snapshot()
-        .regions.filter(({ mode }) => mode === "exclude")
-        .map(({ volume }) => volume);
-      const summary = this.viewer.summarizePointRegionMask(
-        draft.mask,
-        exclusions,
-      );
-      if (summary.sourcePointCount !== draft.selectedPointCount) {
-        throw new Error(
-          "The brushed point count changed before the region could be saved.",
-        );
-      }
-      const membership: PointRegionMembership = {
-        kind: "point-mask",
-        encoding: POINT_REGION_MASK_ENCODING,
-        sourceKey: this.sceneKey(this.sceneSource),
-        pointCloudPointCount: this.pointCloud.pointCount,
-        data: encodePointRegionMask(draft.mask),
-      };
-      const region = this.engine.addRegion(
-        summary.volume,
-        summary.sourcePointCount,
-        summary.eligiblePointCount,
-        "inspect",
-        undefined,
-        name,
-        membership,
-      );
+      const membership = this.viewer.regionMembershipFromHits([...draft.hits.values()], this.sceneKey(this.sceneSource));
+      const summary = this.viewer.summarizeRegionMembership(membership);
+      const region = this.engine.addRegion(summary.volume, summary.sourcePointCount, summary.eligiblePointCount, "inspect", undefined, name, membership);
       this.regionBrushDraft = undefined;
       this.viewer.setRegionBrushInteractionActive(false);
-      this.viewer.clearRegionBrushPreview();
+      this.viewer.setRegionDraftMembership(undefined);
       this.hideRegionBrushCursor();
+      this.selectRegion(region.id);
       this.renderRegionBrushDraft();
-      this.selectRegion(undefined);
-      this.showNotice(
-        `${region.name} saved as ${region.id} with ${region.sourcePointCount.toLocaleString()} exact points.`,
-        false,
-        6_000,
-      );
+      this.showNotice(`${region.name} saved. Its marked geometry remains highlighted.`, false, 6_000);
     } catch (error) {
-      this.showNotice(
-        error instanceof Error
-          ? error.message
-          : "Could not save the brushed point region.",
-        true,
-        6_000,
-      );
+      this.showNotice(error instanceof Error ? error.message : "Could not save the marked region.", true, 6_000);
     }
   }
 
@@ -7863,8 +7919,8 @@ export class CadgroundApp {
     panel.hidden = !draft;
     startButton.setAttribute("aria-pressed", String(Boolean(draft)));
     startButton.title = draft
-      ? "Cancel the active point-region brush"
-      : "Paint an exact persistent point-cloud region";
+      ? "Cancel the active region brush"
+      : "Mark points, mesh faces and CAD components";
     viewport.classList.toggle(
       "is-region-brushing",
       Boolean(draft && draft.operation !== "navigate"),
@@ -7877,6 +7933,10 @@ export class CadgroundApp {
       return;
     }
 
+    for (const input of this.root.querySelectorAll<HTMLInputElement>("[data-region-target]")) {
+      input.checked = draft.targets[input.dataset.regionTarget as "points" | "faces" | "components"];
+    }
+    this.element<HTMLInputElement>("#region-brush-through").checked = draft.targets.through;
     const nameInput =
       this.element<HTMLInputElement>("#region-brush-name");
     if (nameInput.value !== draft.name) {
@@ -7884,7 +7944,10 @@ export class CadgroundApp {
     }
     this.setText(
       "#region-brush-point-count",
-      `${draft.selectedPointCount.toLocaleString()} point${draft.selectedPointCount === 1 ? "" : "s"}`,
+      (() => {
+        const counts = regionMembershipCounts(this.viewer.regionMembershipFromHits([...draft.hits.values()], this.sceneKey(this.sceneSource)));
+        return `${counts.points.toLocaleString()} points · ${counts.faces.toLocaleString()} faces · ${counts.components} components`;
+      })(),
     );
     this.setText("#region-brush-radius-value", `${draft.radius} px`);
     this.element<HTMLInputElement>("#region-brush-radius").value =
@@ -7901,20 +7964,20 @@ export class CadgroundApp {
       "#undo-region-brush-stroke",
     ).disabled = draft.strokes.length === 0;
     this.element<HTMLButtonElement>("#clear-region-brush").disabled =
-      draft.selectedPointCount === 0;
+      draft.hits.size === 0;
     this.element<HTMLButtonElement>("#finish-region-brush").disabled =
-      draft.selectedPointCount === 0;
+      draft.hits.size === 0;
     this.setText(
       "#region-brush-help",
       draft.operation === "navigate"
-        ? `${this.viewer.getNavigationMode() === "walk" ? "Left-drag to look" : "Drag to orbit"} or zoom, then switch back to Add or Remove. Existing points stay selected in 3D.`
-        : `${draft.operation === "add" ? "Add" : "Remove"} visible points with the ${draft.radius}px brush. Hidden points are not affected.`,
+        ? `${this.viewer.getNavigationMode() === "walk" ? "Left-drag to look" : "Drag to orbit"} or zoom, then switch back to Add or Remove. Marked geometry stays highlighted in 3D.`
+        : `${draft.operation === "add" ? "Add" : "Remove"} ${draft.targets.through ? "through the model" : "visible geometry"} with the ${draft.radius}px brush. Hidden objects stay unselected.`,
     );
     this.setText(
       "#viewport-help",
       draft.operation === "navigate"
         ? `Region brush paused · ${this.overviewNavigationHelp()}`
-        : `${draft.operation === "add" ? "Add" : "Remove"} visible points · switch to Navigate to move the view`,
+        : `${draft.operation === "add" ? "Add" : "Remove"} geometry · switch to Navigate to move the view`,
     );
     this.viewer.setRegionBrushInteractionActive(
       draft.operation !== "navigate",

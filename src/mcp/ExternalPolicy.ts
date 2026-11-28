@@ -7,7 +7,7 @@ export const EXTERNAL_TOOL_POLICY: Record<string, McpScope | "blocked"> = {
   begin_file_upload: "mcp:write", upload_file_chunk: "mcp:write", finish_file_upload: "mcp:write", cancel_file_upload: "mcp:write",
   list_workspaces: "mcp:read", get_current_workspace: "mcp:read", select_workspace: "mcp:read",
   get_scene_state: "mcp:read", list_objects: "mcp:read", get_object: "mcp:read",
-  create_object: "blocked", update_object: "mcp:write", delete_object: "mcp:write",
+  create_object: "mcp:write", update_object: "mcp:write", delete_object: "mcp:write",
   set_visibility: "mcp:write", evaluate_fit: "mcp:read", spawn_drone: "mcp:write",
   select_drone: "mcp:write", delete_drone: "mcp:write", set_focus: "mcp:write",
   clear_focus: "mcp:write", set_viewport: "mcp:write", move_camera: "mcp:write",
@@ -16,7 +16,7 @@ export const EXTERNAL_TOOL_POLICY: Record<string, McpScope | "blocked"> = {
   extract_potential_surface: "blocked", pick: "mcp:read", pick_nearest_visible: "mcp:read",
   measure: "mcp:read", select_object: "mcp:write", update_component: "mcp:write",
   merge_objects: "mcp:write", unmerge_object: "mcp:write", import_model: "mcp:write",
-  move_object: "mcp:write", add_point_region: "mcp:write", delete_point_region: "mcp:write",
+  move_object: "mcp:write", add_point_region: "mcp:write", delete_point_region: "mcp:write", update_point_region: "mcp:write", export_scene: "mcp:write",
   add_shape: "mcp:write", delete_component: "mcp:write", update_shape: "mcp:write",
   reconstruct_scan_surface_mesh: "mcp:write", fit_minimum_oriented_box: "mcp:write",
   fit_mesh_with_fixed_topology: "mcp:write", fit_bspline_surface: "mcp:write",
@@ -31,7 +31,7 @@ const READ_COMMANDS = new Set([
   "fit.evaluate", "pointCloud.getAsset",
 ]);
 const WRITE_COMMANDS = new Set([
-  "object.update", "object.delete", "visibility.set", "drone.spawn", "drone.select",
+  "object.create", "scene.export", "object.update", "object.delete", "visibility.set", "drone.spawn", "drone.select",
   "drone.delete", "focus.set", "focus.clear", "viewport.set", "camera.move",
   "camera.rotate", "camera.lookAt", "camera.reset", "selection.set", "component.update",
   "object.merge", "object.unmerge", "object.move", "region.add", "region.delete",
@@ -61,11 +61,20 @@ export function assertExternalCaptureSize(width: unknown, height: unknown, defau
 }
 
 export function assertExternalToolInput(name: string, args: Record<string, unknown>): void {
+  if (name === "create_object" &&
+      !(Array.isArray(args.source_region_ids) && args.source_region_ids.length) &&
+      !(Array.isArray(args.component_ids) && args.component_ids.length)) {
+    throw new Error("External AI can create objects from existing regions/components. Funded image extraction requires separate consent and credits.");
+  }
   if (["take_picture", "take_orthographic_picture"].includes(name)) assertExternalCaptureSize(args.width, args.height);
   if (name === "get_user_viewpoint") assertExternalCaptureSize(args.width, args.height, 1440, 1000);
 }
 
 export function assertExternalCommand(command: BrowserCommand, scopes: readonly string[]): void {
+  if (command.type === "object.create" && (command.args.object.surfaceExtraction ||
+      (!command.args.object.sourceRegionIds?.length && !command.args.object.componentIds.length))) {
+    throw new Error("External object creation requires existing regions/components without funded image extraction.");
+  }
   if (command.type === "camera.takePicture" || command.type === "picture.takeOrthographic") {
     assertExternalCaptureSize(command.args?.width, command.args?.height);
   }

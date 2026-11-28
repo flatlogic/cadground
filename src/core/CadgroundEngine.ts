@@ -1,4 +1,5 @@
 import { Vector3 } from "three";
+import { regionElements, regionMembershipCounts, validateRegionMembership, validateRegionOwnership, meshTopologyKey } from "../geometry/regionMembership";
 import { triangleHasArea } from "../geometry/triangleDistance";
 import { modelRotation } from "../geometry/modelRotation";
 import { isProjectModelPath } from "../uploadPolicy";
@@ -20,6 +21,7 @@ import type {
   PlanarSurfaceBoundary,
   PointRegionMembership,
   PointRegionMode,
+  PointRegionPatch,
   PointRegionState,
   RenderedCameraCapture,
   SceneObjectState,
@@ -46,11 +48,6 @@ import { unionGeometryVolumes } from "../geometry/bounds";
 import {
   validateBsplineSurfaceParameters,
 } from "../geometry/bsplineSurface";
-import {
-  countPointRegionMaskPoints,
-  decodePointRegionMask,
-  POINT_REGION_MASK_ENCODING,
-} from "../geometry/pointRegionMask";
 import {
   planarSurfaceBoundaryDomain,
   validatePlanarSurfaceBoundary,
@@ -431,6 +428,7 @@ export class CadgroundEngine {
       }
     }
 
+    this.validateRegionComponents([...restoredRegions.values()], restoredMeshes, entityIds);
     for (const drone of restoredDrones.values()) {
       if (!drone.focus) {
         continue;
@@ -731,6 +729,7 @@ export class CadgroundEngine {
   }
 
   deleteShape(id: string): void {
+    this.assertComponentNotMarked(id);
     this.requireShape(id);
     this.shapes.delete(id);
     this.unlinkComponent(id);
@@ -870,6 +869,7 @@ export class CadgroundEngine {
   }
 
   deleteSurface(id: string): void {
+    this.assertComponentNotMarked(id);
     this.requireSurface(id);
     this.surfaces.delete(id);
     this.unlinkComponent(id);
@@ -1083,6 +1083,9 @@ export class CadgroundEngine {
       updated.reconstruction = structuredClone(patch.reconstruction);
     }
     this.validateMesh(updated);
+    const candidateMeshes = new Map(this.meshes);
+    candidateMeshes.set(id, updated);
+    this.validateRegionComponents([...this.regions.values()], candidateMeshes, new Set([...this.shapes.keys(), ...this.surfaces.keys(), ...this.meshes.keys()]));
     this.meshes.set(id, updated);
     if (!current.reference || !updated.reference) {
       this.touchModel();
@@ -1092,6 +1095,7 @@ export class CadgroundEngine {
   }
 
   deleteMesh(id: string): void {
+    this.assertComponentNotMarked(id);
     const mesh = this.requireMesh(id);
     this.meshes.delete(id);
     this.unlinkComponent(id);
@@ -1454,6 +1458,7 @@ export class CadgroundEngine {
         : undefined,
     };
     this.validateRegion(region);
+    this.validateRegionComponents([region], this.meshes, new Set([...this.shapes.keys(), ...this.surfaces.keys(), ...this.meshes.keys()]));
     this.regions.set(id, region);
     if (region.mode === "exclude") {
       this.touchModel();
@@ -1464,33 +1469,54 @@ export class CadgroundEngine {
 
   updateRegion(
     id: string,
-    patch: {
-      mode: PointRegionMode;
-      reason?: string;
-      name?: string;
-    },
+    patch: PointRegionPatch,
   ): PointRegionState {
     const previous = this.requireRegion(id);
     const updated = cloneRegion(previous);
-    updated.mode = patch.mode;
-    updated.reason = patch.reason?.trim() || undefined;
+    Object.assign(updated, structuredClone(patch));
+    if (patch.mode === "inspect" && patch.reason === undefined) {
+      updated.reason = undefined;
+    }
+    if (patch.reason !== undefined) {
+      updated.reason = patch.reason.trim() || undefined;
+    }
     if (patch.name !== undefined) {
       updated.name = patch.name.trim();
     }
     this.validateRegion(updated);
+    const previousObjects = new Map(this.objects);
+    const previousComponents = new Set(regionElements(previous.membership).flatMap(item => item.kind === "components" ? item.ids : []));
     this.regions.set(id, updated);
-    if (updated.mode === "exclude") {
-      for (const drone of this.drones.values()) {
-        if (drone.focus?.regionId !== id) {
-          continue;
-        }
+    for (const object of this.objects.values()) {
+      if (object.sourceRegionIds?.includes(id)) {
+        this.objects.set(object.id, { ...object, componentIds: [...new Set([
+          ...object.componentIds.filter(componentId => !previousComponents.has(componentId)), ...this.regionComponentIds(object.sourceRegionIds),
+        ])] });
+      }
+    }
+    try {
+      this.validateCurrentObjects();
+    } catch (error) {
+      this.regions.set(id, previous);
+      this.objects.clear();
+      for (const [objectId, object] of previousObjects) this.objects.set(objectId, object);
+      throw error;
+    }
+    for (const drone of this.drones.values()) {
+      if (drone.focus?.regionId !== id) {
+        continue;
+      }
+      if (updated.mode === "exclude") {
         delete drone.focus;
+        this.clearFocusedFit(drone.id);
+      } else if (patch.volume || patch.membership) {
+        drone.focus.volume = structuredClone(updated.volume);
         this.clearFocusedFit(drone.id);
       }
     }
     if (
       previous.mode === "exclude" ||
-      updated.mode === "exclude"
+      updated.mode === "exclude" || patch.membership !== undefined || patch.volume !== undefined
     ) {
       this.touchModel();
     }
@@ -1515,7 +1541,7 @@ export class CadgroundEngine {
   deleteRegion(id: string): void {
     const region = this.requireRegion(id);
     const owners = [...this.objects.values()]
-      .filter(({ regionId }) => regionId === id)
+      .filter(({ regionId, sourceRegionIds }) => regionId === id || sourceRegionIds?.includes(id))
       .map(({ id: objectId }) => objectId);
     if (owners.length > 0) {
       throw new Error(
@@ -1649,6 +1675,14 @@ export class CadgroundEngine {
       : undefined;
   }
 
+  private regionComponentIds(ids: readonly string[] | undefined, regions = this.regions): string[] {
+    return (ids ?? []).flatMap(id => {
+      const region = regions.get(id);
+      if (!region) throw new Error(`Unknown source region ${id}.`);
+      return regionElements(region.membership).flatMap(item => item.kind === "components" ? item.ids : []);
+    });
+  }
+
   createObject(object: SceneObjectState): SceneObjectState {
     if (
       this.objects.has(object.id) ||
@@ -1658,6 +1692,7 @@ export class CadgroundEngine {
       throw new Error(`Scene ID ${object.id} already exists.`);
     }
     const next = cloneObject(object);
+    next.componentIds = [...new Set([...next.componentIds, ...this.regionComponentIds(next.sourceRegionIds)])];
     this.objects.set(next.id, next);
     try {
       this.validateCurrentObjects();
@@ -1705,6 +1740,11 @@ export class CadgroundEngine {
       ...structuredClone(patch),
       id,
     };
+    const previousRegionComponents = new Set(this.regionComponentIds(current.sourceRegionIds));
+    next.componentIds = [...new Set([
+      ...(patch.componentIds ?? next.componentIds.filter(componentId => !previousRegionComponents.has(componentId))),
+      ...this.regionComponentIds(next.sourceRegionIds),
+    ])];
     this.objects.set(id, next);
     try {
       this.validateCurrentObjects();
@@ -1729,6 +1769,9 @@ export class CadgroundEngine {
         this.requireObject(objectId).componentIds,
       ),
     );
+    for (const componentId of componentIds) {
+      this.assertComponentNotMarked(componentId);
+    }
     let removedFinalCad = false;
     for (const componentId of componentIds) {
       if (
@@ -1847,6 +1890,9 @@ export class CadgroundEngine {
           command.args.rotation,
         );
       case "region.add":
+        if (!command.args.volume || command.args.selection) {
+          throw new Error("Resolve exact region selections in the active viewer before applying them to the engine.");
+        }
         return this.addRegion(
           command.args.volume,
           command.args.sourcePointCount,
@@ -2500,43 +2546,10 @@ export class CadgroundEngine {
     if (!region.membership || region.membership.kind === "volume") {
       return;
     }
-    if (region.membership.kind !== "point-mask") {
-      throw new Error("Unknown point-region membership kind.");
-    }
-    if (region.membership.encoding !== POINT_REGION_MASK_ENCODING) {
-      throw new Error("Unknown point-region mask encoding.");
-    }
-    if (!region.membership.sourceKey.trim()) {
-      throw new Error("Point-region masks require a point-cloud source key.");
-    }
-    if (region.membership.sourceKey.length > 500) {
-      throw new Error("Point-region source keys cannot exceed 500 characters.");
-    }
-    if (
-      !Number.isInteger(region.membership.pointCloudPointCount) ||
-      region.membership.pointCloudPointCount <= 0
-    ) {
-      throw new Error(
-        "Point-region masks require a positive point-cloud point count.",
-      );
-    }
-    const mask = decodePointRegionMask(
-      region.membership.data,
-      region.membership.pointCloudPointCount,
-    );
-    const selectedPointCount = countPointRegionMaskPoints(mask);
-    if (selectedPointCount === 0) {
-      throw new Error("Brushed point regions must select at least one point.");
-    }
-    if (selectedPointCount !== region.sourcePointCount) {
-      throw new Error(
-        `Point-region mask selects ${selectedPointCount} points but the region records ${region.sourcePointCount}.`,
-      );
-    }
-    if (region.mode === "exclude") {
-      throw new Error(
-        "Brushed point regions are inspection regions; exact exclusions are not supported yet.",
-      );
+    validateRegionMembership(region.membership);
+    const counts = regionMembershipCounts(region.membership);
+    if (counts.points !== region.sourcePointCount) {
+      throw new Error(`Region selects ${counts.points} points but records ${region.sourcePointCount}.`);
     }
   }
 
@@ -2570,7 +2583,35 @@ export class CadgroundEngine {
     }
   }
 
+  private assertComponentNotMarked(id: string): void {
+    const regions = [...this.regions.values()].filter(region => regionElements(region.membership).some(item =>
+      item.kind === "components" ? item.ids.includes(id) : item.kind === "mesh-face-mask" && item.meshId === id));
+    if (regions.length) {
+      throw new Error(`${id} is marked by ${regions.map(region => region.id).join(", ")}; revise or remove those regions before deleting it.`);
+    }
+  }
+
+  private validateRegionComponents(regions: readonly PointRegionState[], meshes: ReadonlyMap<string, MeshState>, entityIds: ReadonlySet<string>): void {
+    for (const region of regions) {
+      for (const item of regionElements(region.membership)) {
+        if (item.kind === "components") {
+          for (const id of item.ids) {
+            if (!entityIds.has(id)) {
+              throw new Error(`${region.id} refers to missing CAD component ${id}.`);
+            }
+          }
+        } else if (item.kind === "mesh-face-mask") {
+          const mesh = meshes.get(item.meshId);
+          if (!mesh || mesh.faces.length !== item.faceCount || meshTopologyKey(mesh) !== item.topologyKey) {
+            throw new Error(`${region.id} has stale mesh topology for ${item.meshId}; revise or remove that region first.`);
+          }
+        }
+      }
+    }
+  }
+
   private validateCurrentObjects(): void {
+    this.validateRegionComponents([...this.regions.values()], this.meshes, new Set([...this.shapes.keys(), ...this.surfaces.keys(), ...this.meshes.keys()]));
     this.validateObjects(
       this.objects,
       new Set([
@@ -2589,6 +2630,7 @@ export class CadgroundEngine {
     regions: ReadonlyMap<string, PointRegionState>,
     drones: ReadonlyMap<string, DroneRecord>,
   ): void {
+    validateRegionOwnership([...objects.values()], [...regions.values()]);
     const componentOwners = new Map<string, string>();
     for (const object of objects.values()) {
       if (entityIds.has(object.id) || regions.has(object.id)) {
@@ -3255,7 +3297,7 @@ export class CadgroundEngine {
             "Exact-point mesh provenance requires one unique non-negative source point ID per vertex.",
           );
         }
-        if (
+        if (provenance.method !== "source-topology" && (
           !provenance.pictureIds ||
           provenance.pictureIds.length < 2 ||
           new Set(provenance.pictureIds).size !==
@@ -3263,11 +3305,19 @@ export class CadgroundEngine {
           provenance.pictureIds.some(
             (pictureId) => pictureId.trim().length === 0,
           )
-        ) {
+        )) {
           throw new Error(
             "Exact-point mesh provenance requires at least two unique non-empty picture IDs.",
           );
         }
+      }
+      if (provenance.sourceFaceIds && (
+        provenance.sourceFaceIds.length !== mesh.faces.length ||
+        new Set(provenance.sourceFaceIds).size !== provenance.sourceFaceIds.length ||
+        provenance.sourceFaceIds.some(id => !Number.isInteger(id) || id < 0) ||
+        !provenance.sourceKey || !provenance.sourceTopologyKey
+      )) {
+        throw new Error("Source-face provenance requires a source identity and one unique non-negative source face ID per face.");
       }
     }
     if (mesh.vertices.length < 3) {

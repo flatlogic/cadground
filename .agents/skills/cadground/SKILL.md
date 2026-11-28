@@ -57,6 +57,41 @@ scene—it is an optional analysis technique, not a required workflow.
 
 
 
+## Exact selections, source objects and export
+
+Use `get_scene_state` to obtain source keys, topology keys, and linked geometry
+and membership assets. Keep bulk IDs in project-local JSON under `outputs/analysis/`.
+`add_point_region` accepts either a volume or an exact `selection`: source
+`points`/`faces`, `mesh_faces`, whole `components`, a flat `items` mixture,
+`project_file_path`, or `{kind: "unassigned"}`. Unassigned means a saved snapshot
+of the source remainder. Mesh and CAD selections do not require source points.
+The UI Mark region tool highlights the actual marked geometry. Visible-only is
+the default; Select through deliberately reaches eligible geometry behind it.
+
+Assign exact regions with `create_object({id, name, class, source_region_ids})`
+or `update_object({id, source_region_ids})`; existing whole CAD geometry can use
+`component_ids`. This direct route does not need discovery pictures or image
+extraction. Assignment changes metadata; object and parent visibility hide/show
+the original source geometry reversibly. Overlapping ownership is rejected.
+Omit `source_region_ids` to preserve bindings; `[]` unassigns them.
+
+`update_point_region` replaces selection when supplied, or changes only metadata
+when omitted. Use `mode: "exclude"` with a reason to omit exact membership from
+fitting/reconstruction and scoped exports; `mode: "inspect"` restores eligibility.
+Hiding an object alone does not exclude fitting evidence. Never substitute the
+selection's bounding box for its membership. Mesh face selections are invalid
+after incompatible topology edits; revise/remove the selection first.
+
+`export_scene({format: "glb", scope: "visible", project_file_path:
+"outputs/retained-scene.glb"})` saves retained textured source plus CAD, in metres
+with glTF Y-up. `all` also includes hidden geometry; both scopes omit explicit
+exclusions and reference geometry. STEP/STL export CAD in millimetres. Older
+unscoped STEP/STL callers retain their original unfiltered behavior. Export paths
+must be new files under `outputs/`. Reopen GLB and check textures, dimensions and
+retained geometry. Exact source ownership/GLB export require resident GLB, PLY or
+PCD geometry; progressive COPC must first be made resident. Whole CAD selection
+remains available alongside progressive clouds.
+
 ## Story about LLM that invented geometry because of convenience and failed people relying on it (transcript extract)
 
 Human:

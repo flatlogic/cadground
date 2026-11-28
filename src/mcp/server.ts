@@ -1,3 +1,4 @@
+import { regionElements, regionMembershipCounts, regionMaskCount, regionVolumeExclusions } from "../geometry/regionMembership";
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
@@ -276,8 +277,10 @@ const createSceneObjectSchema = z.object({
   id: z.string().trim().min(1).max(80),
   name: z.string().trim().min(1).max(160),
   class: objectClassSchema,
-  object_description: objectDescriptionSchema,
-  discovery_picture_ids: z.array(pictureIdSchema),
+  object_description: objectDescriptionSchema.optional(),
+  discovery_picture_ids: z.array(pictureIdSchema).optional(),
+  source_region_ids: z.array(stableObjectIdSchema).max(100).optional(),
+  component_ids: z.array(stableObjectIdSchema).max(100).optional(),
 });
 const toVec3 = (values: number[]): Vec3 => [values[0]!, values[1]!, values[2]!];
 const toVec2 = (values: number[]): Vec2 => [values[0]!, values[1]!];
@@ -368,8 +371,9 @@ const sceneObjectFromInput = (item: SceneObjectInput): SceneObjectState => ({
   name: item.name,
   class: item.class as SceneObjectClass,
   objectDescription: item.object_description,
-  discoveryPictureIds: [...item.discovery_picture_ids],
-  surfaceExtraction: {
+  discoveryPictureIds: item.discovery_picture_ids,
+  sourceRegionIds: item.source_region_ids,
+  surfaceExtraction: item.source_region_ids?.length || item.component_ids?.length ? undefined : {
     status: "queued",
     pictures: [],
     pointIds: [],
@@ -383,7 +387,7 @@ const sceneObjectFromInput = (item: SceneObjectInput): SceneObjectState => ({
     "Validate reconstructed geometry against the source point cloud from multiple views.",
   relationships: [],
   status: "planned",
-  componentIds: [],
+  componentIds: item.component_ids ?? [],
   color: "#1689a2",
   visible: true,
 });
@@ -690,6 +694,8 @@ const meshSummaryForAgent = (mesh: MeshState | SharedMeshSummary): unknown => ({
   faceCount: "faceCount" in mesh ? mesh.faceCount : mesh.faces.length,
   volume: meshVolume(mesh),
   topologyOmitted: true,
+  topologyKey: mesh.topologyKey,
+  geometryAsset: mesh.geometryAsset,
 });
 
 const meshMutationResultForAgent = (value: unknown): unknown => {
@@ -730,6 +736,8 @@ const sceneForAgent = (scene: SceneReadState): unknown => {
       id: mesh.id,
       name: mesh.name,
       kind: "mesh",
+      topologyKey: mesh.topologyKey,
+      geometryAsset: mesh.geometryAsset,
       visible: mesh.visible,
       ...(mesh.ifc && { ifc: { type: mesh.ifc.type, globalId: mesh.ifc.globalId, expressId: mesh.ifc.expressId } }),
       reference: mesh.reference === true,
@@ -765,14 +773,18 @@ const sceneForAgent = (scene: SceneReadState): unknown => {
           membership: { kind: "volume" as const },
         };
       }
-      const { data: _data, ...summary } = membership;
       return {
         ...region,
+        counts: regionMembershipCounts(membership),
         membership: {
-          ...summary,
-          persistedByteLength: pointRegionMaskByteLength(
-            membership.pointCloudPointCount,
-          ),
+          kind: membership.kind,
+          items: regionElements(membership).map(item => {
+            if (item.kind === "components") {
+              return item;
+            }
+            const { data, ...summary } = item;
+            return { ...summary, persistedByteLength: Math.ceil(regionMaskCount(item) / 8) };
+          }),
         },
       };
     }),
@@ -825,6 +837,7 @@ const objectMutationResultForAgent = (object: SceneObjectState) => ({
   parentObjectId: object.parentObjectId,
   importedModel: object.importedModel,
   componentCount: object.componentIds.length,
+  sourceRegionIds: object.sourceRegionIds ?? [],
   childObjectCount: object.childObjectIds?.length ?? 0,
   surfaceExtractionStatus: object.surfaceExtraction?.status,
   surfacePointCount: object.surfaceExtraction?.pointIds.length ?? 0,
@@ -944,6 +957,7 @@ interface PointCloudReconstructionInput {
   pointIds?: number[];
   workerPointIds?: number[];
   regionMembership?: PointRegionState["membership"];
+  exclusionSignature: string;
 }
 
 interface PointCloudReconstructionRequest {
@@ -1027,14 +1041,14 @@ const pointCloudReconstructionInput = async (
       );
     }
   }
-  const exclusions = scene.regions
-    .filter(({ mode }) => mode === "exclude")
-    .map(({ volume }) => structuredClone(volume));
+  const exclusions = regionVolumeExclusions(scene.regions).map(({ volume }) => structuredClone(volume));
   const asset = (await bridge.call(
     {
       type: "pointCloud.getAsset",
       args: {
         volume: region?.volume,
+        regionId: region?.membership && region.membership.kind !== "volume" ? region.id : undefined,
+        applyExclusions: true,
         exclusions,
         pointIds,
       },
@@ -1067,10 +1081,11 @@ const pointCloudReconstructionInput = async (
     pointSource,
     pointIds,
     workerPointIds:
-      asset.scope === "complete-active-scene" ? pointIds : undefined,
+      asset.scope === "complete-active-scene" ? (asset.selectedPointIds ?? pointIds) : undefined,
     regionMembership: region?.membership
       ? structuredClone(region.membership)
       : undefined,
+    exclusionSignature: JSON.stringify(scene.regions.filter(region => region.mode === "exclude")),
   };
 };
 
@@ -1137,7 +1152,7 @@ const requireReconstructionInputUnchanged = async (
   const exclusions = scene.regions
     .filter(({ mode }) => mode === "exclude")
     .map(({ volume }) => volume);
-  if (JSON.stringify(exclusions) !== JSON.stringify(input.exclusions)) {
+  if (JSON.stringify(exclusions) !== JSON.stringify(input.exclusions) || JSON.stringify(scene.regions.filter(region => region.mode === "exclude")) !== input.exclusionSignature) {
     throw new Error(
       "Point-cloud exclusions changed during reconstruction; no CAD mesh was added.",
     );
@@ -1590,7 +1605,7 @@ mcp.registerTool(
   {
     title: "Create scene object",
     description:
-      "Create an object and queue extraction from its discovery pictures. Returns a compact object summary; use get_object for extraction evidence and point IDs.",
+      "Create an object directly from source_region_ids and/or component_ids. Otherwise provide object_description and discovery_picture_ids to queue image extraction. Source ownership conflicts must be explicitly unassigned first.",
     inputSchema: createSceneObjectSchema.shape,
     annotations: {
       readOnlyHint: false,
@@ -1602,6 +1617,10 @@ mcp.registerTool(
   (object) =>
     traceToolCall("create_object", object, () =>
       safely(async () => {
+        if (!object.source_region_ids?.length && !object.component_ids?.length &&
+            (!object.object_description || !object.discovery_picture_ids?.length)) {
+          throw new Error("Provide source_region_ids/component_ids, or object_description and discovery_picture_ids.");
+        }
         const created = (await bridge.call({
           type: "object.create",
           args: {
@@ -1635,6 +1654,7 @@ mcp.registerTool(
         .optional(),
       status: objectStatusSchema.optional(),
       component_ids: z.array(stableObjectIdSchema).max(100).optional(),
+      source_region_ids: z.array(stableObjectIdSchema).max(100).optional(),
       inferred_component_ids: z.array(stableObjectIdSchema).max(100).optional(),
       assigned_drone_id: droneIdSchema.optional(),
       region_id: z.string().trim().min(1).optional(),
@@ -1658,6 +1678,7 @@ mcp.registerTool(
           surface_policy,
           validation_rule,
           component_ids,
+          source_region_ids,
           inferred_component_ids,
           assigned_drone_id,
           region_id,
@@ -1670,6 +1691,7 @@ mcp.registerTool(
             surfacePolicy: surface_policy,
             validationRule: validation_rule,
             componentIds: component_ids,
+            sourceRegionIds: source_region_ids,
             inferredComponentIds: inferred_component_ids,
             assignedDroneId: assigned_drone_id,
             regionId: region_id,
@@ -3383,42 +3405,72 @@ mcp.registerTool(
     ),
 );
 
-mcp.registerTool(
-  "add_point_region",
-  {
-    title: "Create stable point-cloud region",
-    inputSchema: {
-      volume: spatialVolumeSchema,
-      name: z.string().trim().min(1).max(160).optional(),
-    },
-    annotations: {
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+const exactSelectionSchema = z.union([
+  z.object({ kind: z.enum(["points", "faces"]), source_key: z.string().min(1), ids: z.array(z.number().int().nonnegative()).min(1).max(4096) }),
+  z.object({ kind: z.literal("mesh_faces"), mesh_id: stableObjectIdSchema, topology_key: z.string().min(1), ids: z.array(z.number().int().nonnegative()).min(1).max(4096) }),
+  z.object({ kind: z.literal("components"), ids: z.array(stableObjectIdSchema).min(1).max(100) }),
+]);
+const regionSelectionSchema = z.union([
+  exactSelectionSchema,
+  z.object({ items: z.array(exactSelectionSchema).min(1).max(100) }),
+  z.object({ project_file_path: z.string().min(1).describe("Project files/ or outputs/ JSON containing exact selection IDs or {membership: ...} encoded masks") }),
+  z.object({ kind: z.literal("unassigned") }),
+]);
+const regionInput = {
+  name: z.string().trim().min(1).max(160).optional(),
+  volume: spatialVolumeSchema.optional(),
+  selection: regionSelectionSchema.optional(),
+  mode: z.enum(["inspect", "exclude"]).optional(),
+  reason: z.string().trim().max(500).optional(),
+};
+const compactRegion = (region: PointRegionState) => {
+  const { membership, ...state } = region;
+  return { ...state, counts: regionMembershipCounts(membership), membership: {
+    kind: membership?.kind ?? "volume",
+    items: regionElements(membership).map(item => {
+      if (item.kind === "components") return item;
+      const { data, ...identity } = item;
+      return identity;
+    }),
+  } };
+};
+mcp.registerTool("add_point_region", {
+  title: "Mark a source or CAD region",
+  description: "Provide exactly one volume or exact selection. Supports source points/faces, mesh faces, whole CAD components, mixed selections and the unassigned source remainder. Marking does not assign ownership.",
+  inputSchema: regionInput,
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+}, input => traceToolCall("add_point_region", input, () => safely(async () => {
+  if (Boolean(input.volume) === Boolean(input.selection)) throw new Error("Provide exactly one volume or selection.");
+  const region = await bridge.call({ type: "region.add", args: {
+    ...input, volume: input.volume ? toSpatialVolume(input.volume) : undefined,
+  } }, FIT_COMMAND_TIMEOUT_MS) as PointRegionState;
+  return jsonResult(compactRegion(region));
+})));
+
+mcp.registerTool("update_point_region", {
+  title: "Update a source or CAD region",
+  description: "Update metadata/exclusion or replace exact membership. Omitted membership is preserved. Provide at most one volume or selection. Exclusion is independent of object visibility.",
+  inputSchema: { id: stableObjectIdSchema, ...regionInput },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+}, input => traceToolCall("update_point_region", input, () => safely(async () => {
+  if (input.volume && input.selection) throw new Error("Provide at most one volume or selection.");
+  const region = await bridge.call({ type: "region.update", args: {
+    ...input, volume: input.volume ? toSpatialVolume(input.volume) : undefined,
+  } }, FIT_COMMAND_TIMEOUT_MS) as PointRegionState;
+  return jsonResult(compactRegion(region));
+})));
+
+mcp.registerTool("export_scene", {
+  title: "Export scene geometry",
+  description: "Save GLB (textured scan plus CAD, meters/Y up), STEP or STL (CAD, millimeters). Visible scope is the default. All includes hidden geometry; both omit explicit exclusions and reference/diagnostic geometry.",
+  inputSchema: {
+    format: z.enum(["glb", "step", "stl"]), scope: z.enum(["visible", "all"]).optional(),
+    project_file_path: z.string().min(1).optional().describe("New output file under project outputs/"),
   },
-  ({ volume, name }) =>
-    traceToolCall("add_point_region", { volume, name }, () =>
-      safely(async () => {
-        const spatialVolume = toSpatialVolume(volume);
-        const created = (await bridge.call(
-          {
-            type: "region.add",
-            args: {
-              volume: spatialVolume,
-              name,
-            },
-          },
-          FIT_COMMAND_TIMEOUT_MS,
-        )) as {
-          id?: string;
-          sourcePointCount?: number;
-        };
-        return jsonResult(created);
-      }),
-    ),
-);
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+}, input => traceToolCall("export_scene", input, () => safely(async () => jsonResult(await bridge.call({
+  type: "scene.export", args: { format: input.format, scope: input.scope ?? "visible", projectFilePath: input.project_file_path },
+}, FIT_COMMAND_TIMEOUT_MS)))));
 
 mcp.registerTool(
   "delete_point_region",

@@ -75,7 +75,7 @@ try {
   assert.equal(health.ok, true);
   await client.connect(transport);
   const { tools } = await client.listTools();
-  for (const name of ["get_cadground_skill", "list_workspaces", "select_workspace", "take_picture", "measure"]) {
+  for (const name of ["get_cadground_skill", "list_workspaces", "select_workspace", "take_picture", "measure", "add_point_region", "update_point_region", "export_scene"]) {
     assert(tools.some((tool) => tool.name === name), `MCP is missing ${name}.`);
   }
   for (const name of ["get_cadground_skill", "list_workspaces"]) {

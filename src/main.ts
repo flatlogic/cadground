@@ -210,7 +210,20 @@ const startWorkspace = async (
         return app.pickNearestVisiblePoint(command.args.pictureId);
       case "registration.captureSet":
         return app.captureRegistrationSet(command.args);
+      case "object.create":
+        return app.createSceneObjectFromRegions(command.args.object);
+      case "object.update":
+        if (command.args.patch.sourceRegionIds) {
+          return app.bindObjectRegions(command.args.id, command.args.patch.sourceRegionIds, command.args.patch);
+        }
+        return engine.execute(command);
       case "region.add":
+        if (command.args.selection) {
+          return app.addSelectedRegion(command.args.selection, command.args);
+        }
+        if (!command.args.volume) {
+          throw new Error("Provide exactly one region volume or selection.");
+        }
         return app.addPointRegion(
           command.args.volume,
           command.args.mode,
@@ -218,8 +231,10 @@ const startWorkspace = async (
           command.args.name,
           command.args.membership,
         );
-      case "region.update":
-        return app.updatePointRegion(command.args.id, command.args);
+      case "region.update": {
+        const { id, selection, ...patch } = command.args;
+        return app.updateSelectedRegion(id, Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)), selection);
+      }
       case "region.delete":
         return app.deletePointRegion(command.args.id);
       case "fit.evaluate": {
@@ -237,6 +252,7 @@ const startWorkspace = async (
       case "trace.record":
         app.recordMcpToolTrace(command.args.entry);
         return null;
+      case "scene.export":
       case "registration.review":
       case "relationship.review":
       case "reconstructionGate.get":

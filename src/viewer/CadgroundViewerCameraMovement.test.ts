@@ -230,6 +230,8 @@ describe("scene point-cloud replacement", () => {
     Object.assign(viewer, {
       latestSnapshot: currentScene,
       cloudGroup: new Group(),
+      regionSelectionHighlight: new Group(),
+      sourceDisplayMeshes: [],
       droneVisuals: new Map(),
       originVisual: new Group(),
       progressivePointClouds: new Map(),

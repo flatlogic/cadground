@@ -24,7 +24,7 @@ import type {
 } from "../validation/relationships";
 import type { PoissonReconstructionControls } from "../poisson/types";
 
-export const BROWSER_PROTOCOL_VERSION = 41;
+export const BROWSER_PROTOCOL_VERSION = 42;
 export const MAX_BROWSER_MESSAGE_BYTES = 64 * 1024 * 1024;
 
 export interface PointCloudSummary {
@@ -33,7 +33,11 @@ export interface PointCloudSummary {
   topology?: {
     kind: "points" | "triangle-mesh";
     faceCount: number;
+    topologyKey?: string;
   };
+  sourceKey?: string;
+  sourceTransform?: number[];
+  geometryAsset?: { projectFilePath?: string; url: string };
   volume: SpatialVolume;
   centroid: Vec3;
 }
@@ -340,6 +344,7 @@ export interface ReconstructionRunState {
 
 export type BrowserCommand =
   | CadgroundCommand
+  | { type: "scene.export"; args: { format: "glb" | "step" | "stl"; scope?: "visible" | "all"; projectFilePath?: string } }
   | {
       type: "model.import";
       args: {
@@ -371,6 +376,8 @@ export type BrowserCommand =
   | {
       type: "pointCloud.getAsset";
       args?: {
+        regionId?: string;
+        applyExclusions?: boolean;
         volume?: SpatialVolume;
         exclusions?: SpatialVolume[];
         pointIds?: number[];

@@ -1,3 +1,11 @@
+import { meshFaceTriangles } from "../geometry/meshFaceTriangles";
+import { createRegionIdMesh, renderRegionIds } from "./regionIdPass";
+import { DoubleSide, GreaterDepth, LessEqualDepth, ShaderMaterial } from "three";
+import type { PointRegionMembership, RegionElementMembership, RegionSelection, ExactRegionSelection } from "../core/types";
+import { regionElements, regionMembershipCounts, mergeRegionElements, regionMaskCount, regionElementKey, maskFromIds, meshTopologyKey, objectRegionElements, objectEffectiveVisibility, componentVisible, regionVolumeExclusions, validateRegionMembership } from "../geometry/regionMembership";
+import { sourceMeshInstances, geometryTriangles, sourceTopologyKey, sourceSelectionMasks, sourceRemovedPoints, sourceRegionPoints, filterMeshFaces } from "../geometry/sourceGeometry";
+import { createPointRegionMask, encodePointRegionMask, POINT_REGION_MASK_ENCODING, pointRegionMaskHas, pointIdsFromRegionMask, setPointRegionMaskPoint } from "../geometry/pointRegionMask";
+import { regionHitKey, meshRegionHit, projectRegionTriangle, polygonIntersectsBrush, type RegionHit, type RegionBrushTargets, type RegionPickMesh } from "./regionPicking";
 import { MathUtils } from "three";
 import {
   AmbientLight,
@@ -478,6 +486,13 @@ export class CadgroundViewer {
   private readonly cadGroup = new Group();
   private readonly cloudGroup = new Group();
   private readonly sourceMeshGroup = new Group();
+  private sourceAnalysisGeometry?: BufferGeometry;
+  private sourceVisibilityKey = "";
+  private hiddenSourcePoints?: Uint8Array;
+  private readonly regionSelectionHighlight = new Group();
+  private regionDraftMembership?: PointRegionMembership;
+  private regionIdBuffer?: { key: string; rgba: Uint8Array; hits: RegionHit[] };
+  private sourceDisplayMeshes: Mesh[] = [];
   private readonly draftGroup = new Group();
   private readonly originVisual = new Group();
   private environmentGrid?: GridHelper;
@@ -628,6 +643,7 @@ export class CadgroundViewer {
       this.cloudGroup,
       this.cadGroup,
       this.draftGroup,
+      this.regionSelectionHighlight,
     );
 
     this.engine.subscribe((snapshot) => {
@@ -659,6 +675,13 @@ export class CadgroundViewer {
 
   clearPointCloud(): void {
     this.setDraftBoundingBox();
+    this.sourceAnalysisGeometry?.dispose();
+    this.sourceAnalysisGeometry = undefined;
+    this.sourceVisibilityKey = "";
+    this.hiddenSourcePoints = undefined;
+    this.regionIdBuffer = undefined;
+    this.regionDraftMembership = undefined;
+    this.drawRegionHighlight();
     this.clearRegionBrushPreview();
     this.clearRegionMembershipHighlight();
     this.viewportPointIdBuffer = undefined;
@@ -1088,7 +1111,9 @@ export class CadgroundViewer {
       pointCount,
       geometry.hasAttribute("color"),
     );
-    this.pointCloud = new Points(geometry, this.pointCloudMaterial!);
+    this.sourceAnalysisGeometry = geometry;
+    this.sourceVisibilityKey = "";
+    this.pointCloud = new Points(geometry.clone(), this.pointCloudMaterial!);
     this.pointCloud.name = "point-cloud";
     this.originalPointColors = geometry.hasAttribute("color")
       ? this.copyPointColors(geometry)
@@ -1099,17 +1124,61 @@ export class CadgroundViewer {
     this.syncVisibility(sceneSnapshot);
   }
 
-  setSourceMesh(sourceMesh?: Group): void {
+  setSourceMesh(sourceMesh?: Group, snapshot = this.latestSnapshot): void {
     this.fitSourceMesh = undefined;
+    this.clearSourceDisplayMeshes();
     if (this.sourceMesh) {
-      this.sourceMeshGroup.remove(this.sourceMesh);
       disposeObject(this.sourceMesh);
     }
     this.sourceMesh = sourceMesh;
-    if (sourceMesh) {
-      this.sourceMeshGroup.add(sourceMesh);
+    this.sourceVisibilityKey = "";
+    this.syncVisibility(snapshot);
+  }
+
+  private clearSourceDisplayMeshes(): void {
+    for (const mesh of this.sourceDisplayMeshes) {
+      this.sourceMeshGroup.remove(mesh);
+      mesh.geometry.dispose();
     }
-    this.syncVisibility(this.latestSnapshot);
+    this.sourceDisplayMeshes = [];
+  }
+
+  private syncSourceVisibility(snapshot: CadgroundSnapshot): void {
+    const key = JSON.stringify({ objects: snapshot.objects, regions: snapshot.regions });
+    if (this.sourceVisibilityKey === key) {
+      return;
+    }
+    this.sourceVisibilityKey = key;
+    this.regionIdBuffer = undefined;
+    this.viewportPointIdBuffer = undefined;
+    const hidden = snapshot.objects.filter(object => !objectEffectiveVisibility(object, snapshot.objects))
+      .flatMap(object => objectRegionElements(object, snapshot.regions));
+    const geometry = this.sourceAnalysisGeometry;
+    const masks = geometry ? sourceSelectionMasks(hidden, geometry) : undefined;
+    this.hiddenSourcePoints = geometry && masks ? sourceRemovedPoints(geometry, masks) : undefined;
+    if (this.pointCloud && geometry && this.hiddenSourcePoints) {
+      const visible: number[] = [];
+      for (let id = 0; id < geometry.getAttribute("position").count; id += 1) {
+        if (!pointRegionMaskHas(this.hiddenSourcePoints, id)) {
+          visible.push(id);
+        }
+      }
+      this.pointCloud.geometry.setIndex(visible);
+    }
+    this.clearSourceDisplayMeshes();
+    if (this.sourceMesh) {
+      for (const instance of sourceMeshInstances(this.sourceMesh)) {
+        const filtered = filterMeshFaces(instance.geometry, face => !masks || !pointRegionMaskHas(masks.faces, instance.faceStart + face));
+        filtered.userData.regionFaceIds = (filtered.userData.regionFaceIds as number[]).map(face => face + instance.faceStart);
+        const mesh = new Mesh(filtered, instance.mesh.material);
+        mesh.name = instance.mesh.name;
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(instance.matrix);
+        mesh.visible = instance.mesh.visible;
+        this.sourceMeshGroup.add(mesh);
+        this.sourceDisplayMeshes.push(mesh);
+      }
+    }
   }
 
   hasSourceMesh(): boolean {
@@ -1359,6 +1428,418 @@ export class CadgroundViewer {
     this.leaveDroneView();
   }
 
+  sourceGeometrySummary(): { pointCount: number; faceCount: number; topologyKey?: string; sourceTransform?: number[] } {
+    const geometry = this.sourceAnalysisGeometry;
+    return {
+      pointCount: this.pointCloudSourcePointCount,
+      faceCount: geometry?.index ? geometry.index.count / 3 : 0,
+      topologyKey: geometry?.index ? sourceTopologyKey(geometry) : undefined,
+      sourceTransform: this.sourceMesh?.userData.sourceTransform ?? this.sourceMesh?.matrix.toArray() ?? geometry?.userData.sourceTransform,
+    };
+  }
+
+  private hiddenMeshFaces(mesh: MeshState): Set<number> {
+    const ids = new Set<number>();
+    for (const object of this.latestSnapshot.objects) {
+      if (objectEffectiveVisibility(object, this.latestSnapshot.objects)) {
+        continue;
+      }
+      for (const item of objectRegionElements(object, this.latestSnapshot.regions)) {
+        if (item.kind !== "mesh-face-mask" || item.meshId !== mesh.id) {
+          continue;
+        }
+        if (item.topologyKey !== meshTopologyKey(mesh) || item.faceCount !== mesh.faces.length) {
+          throw new Error(`Selection topology no longer matches ${mesh.id}.`);
+        }
+        for (const id of pointIdsFromRegionMask(decodePointRegionMask(item.data, item.faceCount), item.faceCount)) {
+          ids.add(id);
+        }
+      }
+    }
+    return ids;
+  }
+
+  private regionPickMeshes(): RegionPickMesh[] {
+    const entries: RegionPickMesh[] = [];
+    if (this.sourceMeshGroup.visible) {
+      this.sourceMeshGroup.updateWorldMatrix(true, true);
+      for (const mesh of this.sourceDisplayMeshes) {
+        if (mesh.visible) {
+          entries.push({ mesh, sourceFaceIds: mesh.geometry.userData.regionFaceIds });
+        }
+      }
+    }
+    if (this.cadGroup.visible) {
+      this.cadGroup.updateWorldMatrix(true, true);
+      for (const root of this.cadGroup.children) {
+        if (root.userData.regionHelper) {
+          continue;
+        }
+        root.traverseVisible(child => {
+          if (child instanceof Mesh) {
+            entries.push({ mesh: child, componentId: root.name, meshFaceIds: child.geometry.userData.regionMeshFaceIds });
+          }
+        });
+      }
+    }
+    return entries;
+  }
+
+  private regionFocusPlanes(focus = (this.latestSnapshot.viewportMode ?? "overview") === "drone" ? this.selectedDroneFocus()?.volume : undefined): Plane[] {
+    if (!focus) {
+      return [];
+    }
+    return focus.axes.flatMap((axis, i) => [-1, 1].map(sign => {
+      const normal = new Vector3(...axis).multiplyScalar(sign);
+      return new Plane(normal, focus.halfExtents[i]! - normal.dot(new Vector3(...focus.center)));
+    }));
+  }
+
+  pickViewportRegion(clientX: number, clientY: number, radius: number, targets: RegionBrushTargets): RegionHit[] {
+    if (!Number.isFinite(radius) || radius < 1 || radius > 200) {
+      throw new Error("Region brush radius must be between 1 and 200 pixels.");
+    }
+    const bounds = this.elements.mainCanvas.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) {
+      return [];
+    }
+    const x = clientX - bounds.left;
+    const y = clientY - bounds.top;
+    const width = Math.max(1, Math.floor(bounds.width));
+    const height = Math.max(1, Math.floor(bounds.height));
+    const camera = (this.latestSnapshot.viewportMode ?? "overview") === "overview" ? this.mainCamera : this.droneCamera;
+    camera.updateMatrixWorld(true);
+    const meshes = this.regionPickMeshes();
+    const planes = this.regionFocusPlanes();
+    const selected = new Map<string, RegionHit>();
+    if (targets.through) {
+      if (this.progressivePointClouds.size > 0 && targets.points) {
+        throw new Error("Select-through is not supported for progressive COPC; resident preview points are not the complete source.");
+      }
+      for (const entry of meshes) {
+        const positions = entry.mesh.geometry.getAttribute("position");
+        let face = 0;
+        const materials = Array.isArray(entry.mesh.material) ? entry.mesh.material : [entry.mesh.material];
+        for (const triangle of geometryTriangles(entry.mesh.geometry)) {
+          const hit = meshRegionHit(entry, face, targets);
+          const group = entry.mesh.geometry.groups.find(group => face * 3 >= group.start && face * 3 < group.start + group.count);
+          const material = materials[group?.materialIndex ?? 0]!;
+          if (hit && !selected.has(regionHitKey(hit))) {
+            const polygon = projectRegionTriangle(triangle.map(id => new Vector3().fromBufferAttribute(positions, id).applyMatrix4(entry.mesh.matrixWorld)), camera, width, height, [...planes, ...(material.clippingPlanes ?? [])]);
+            if (polygonIntersectsBrush(polygon, x, y, radius)) {
+              selected.set(regionHitKey(hit), hit);
+            }
+          }
+          face += 1;
+        }
+      }
+      if (targets.points && this.cloudGroup.visible) {
+        this.forEachResidentPoint((id, point) => {
+          if (this.hiddenSourcePoints && pointRegionMaskHas(this.hiddenSourcePoints, id)) {
+            return;
+          }
+          if (planes.some(plane => plane.distanceToPoint(point) < 0)) {
+            return;
+          }
+          const projected = point.clone().project(camera);
+          if (projected.z < -1 || projected.z > 1) {
+            return;
+          }
+          const px = (projected.x + 1) * width / 2;
+          const py = (1 - projected.y) * height / 2;
+          if ((px - x) ** 2 + (py - y) ** 2 <= radius * radius) {
+            const hit: RegionHit = { kind: "point", id };
+            selected.set(regionHitKey(hit), hit);
+          }
+        });
+      }
+      return [...selected.values()];
+    }
+    const key = JSON.stringify({
+      camera: camera.matrixWorld.elements, projection: camera.projectionMatrix.elements,
+      width, height, targets, source: this.sourceVisibilityKey, cad: this.cadRenderKey,
+      visibility: this.latestSnapshot.visibility, focus: planes.map(plane => [plane.normal.toArray(), plane.constant]),
+      resident: this.residentPointCount(), pointSize: this.pointCloudMaterial?.size,
+    });
+    if (this.regionIdBuffer?.key !== key) {
+      const clouds = this.cloudGroup.visible ? this.pointCloudObjects().filter(cloud => cloud.visible) : [];
+      for (const cloud of clouds) {
+        cloud.updateMatrixWorld(true);
+      }
+      this.regionIdBuffer = { key, ...renderRegionIds(this.captureRenderer, camera, width, height, meshes, clouds, targets, planes, this.pointCloudMaterial?.size ?? 1) };
+    }
+    const { rgba, hits } = this.regionIdBuffer;
+    for (let py = Math.max(0, Math.floor(y - radius)); py <= Math.min(height - 1, Math.ceil(y + radius)); py += 1) {
+      for (let px = Math.max(0, Math.floor(x - radius)); px <= Math.min(width - 1, Math.ceil(x + radius)); px += 1) {
+        if ((px + 0.5 - x) ** 2 + (py + 0.5 - y) ** 2 > radius * radius) {
+          continue;
+        }
+        const offset = ((height - py - 1) * width + px) * 4;
+        const id = this.decodePointId(rgba, offset);
+        const hit = hits[id - 1];
+        if (hit) {
+          selected.set(regionHitKey(hit), hit);
+        }
+      }
+    }
+    return [...selected.values()];
+  }
+
+  regionMembershipFromHits(hits: readonly RegionHit[], sourceKey: string): PointRegionMembership {
+    const selections = new Map<string, ExactRegionSelection>();
+    for (const hit of hits) {
+      const key = hit.kind === "mesh-face" ? `mesh:${hit.meshId}` : hit.kind;
+      let selection = selections.get(key);
+      if (!selection) {
+        if (hit.kind === "component") {
+          selection = { kind: "components", ids: [] };
+        } else if (hit.kind === "mesh-face") {
+          const mesh = this.latestSnapshot.meshes.find(mesh => mesh.id === hit.meshId)!;
+          selection = { kind: "mesh_faces", mesh_id: mesh.id, topology_key: meshTopologyKey(mesh), ids: [] };
+        } else {
+          selection = { kind: hit.kind === "point" ? "points" : "faces", source_key: sourceKey, ids: [] };
+        }
+        selections.set(key, selection);
+      }
+      if (selection.kind === "components" && typeof hit.id === "string") {
+        selection.ids.push(hit.id);
+      } else if (selection.kind !== "components" && typeof hit.id === "number") {
+        selection.ids.push(hit.id);
+      }
+    }
+    return this.resolveRegionSelection({ items: [...selections.values()] }, sourceKey);
+  }
+
+  regionOwnershipMembership(region: PointRegionState, sourceKey: string): PointRegionMembership {
+    const geometry = this.sourceAnalysisGeometry;
+    let membership = region.membership;
+    if (!membership || membership.kind === "volume") {
+      if (!geometry || this.progressivePointClouds.size > 0) throw new Error("Source ownership requires complete resident geometry; progressive COPC is not supported.");
+      const ids = this.querySourcePointIds({ volume: region.volume, applyExclusions: false });
+      membership = this.resolveRegionSelection({ kind: "points", source_key: sourceKey, ids }, sourceKey);
+    }
+    const items = structuredClone(regionElements(membership));
+    if (geometry?.index && items.some(item => item.kind === "point-mask")) {
+      const faces = sourceSelectionMasks(items, geometry, sourceKey).faces;
+      if (countPointRegionMaskPoints(faces) > 0) {
+        items.push({ kind: "face-mask", sourceKey, topologyKey: sourceTopologyKey(geometry), faceCount: geometry.index.count / 3,
+          encoding: POINT_REGION_MASK_ENCODING, data: encodePointRegionMask(faces) });
+      }
+    }
+    const result: PointRegionMembership = { kind: "selection", items: mergeRegionElements(items) };
+    this.summarizeRegionMembership(result);
+    return result;
+  }
+
+  resolveRegionSelection(selection: RegionSelection, sourceKey: string): PointRegionMembership {
+    if ("project_file_path" in selection) {
+      throw new Error("Selection files must be resolved by the project backend.");
+    }
+    if ("membership" in selection) {
+      validateRegionMembership(selection.membership);
+      for (const item of regionElements(selection.membership)) {
+        if ((item.kind === "point-mask" || item.kind === "face-mask") && item.sourceKey !== sourceKey) {
+          throw new Error(`Selection belongs to ${item.sourceKey}, not ${sourceKey}.`);
+        }
+      }
+      this.summarizeRegionMembership(selection.membership);
+      return structuredClone(selection.membership);
+    }
+    const geometry = this.sourceAnalysisGeometry;
+    let selections: ExactRegionSelection[];
+    if ("kind" in selection && selection.kind === "unassigned") {
+      if (!geometry) {
+        throw new Error("Unassigned selection requires a resident source mesh or point cloud.");
+      }
+      const owned = sourceSelectionMasks(this.latestSnapshot.objects.flatMap(object => objectRegionElements(object, this.latestSnapshot.regions)), geometry, sourceKey);
+      const count = geometry.index ? geometry.index.count / 3 : geometry.getAttribute("position").count;
+      const mask = geometry.index ? owned.faces : owned.points;
+      const ids: number[] = [];
+      for (let id = 0; id < count; id += 1) {
+        if (!pointRegionMaskHas(mask, id)) {
+          ids.push(id);
+        }
+      }
+      selections = [{ kind: geometry.index ? "faces" : "points", source_key: sourceKey, ids }];
+    } else {
+      selections = "items" in selection ? selection.items : [selection];
+    }
+    if (!Array.isArray(selections)) {
+      throw new Error("An exact selection requires an items array.");
+    }
+    const items: RegionElementMembership[] = [];
+    for (const item of selections) {
+      if (!item || !["points", "faces", "mesh_faces", "components"].includes(item.kind) || !Array.isArray(item.ids) || item.ids.length === 0) {
+        throw new Error("Selection items must identify points, faces, mesh_faces or components with a nonempty IDs array.");
+      }
+      if (item.kind === "components") {
+        const ids = new Set([...this.latestSnapshot.shapes, ...this.latestSnapshot.surfaces, ...this.latestSnapshot.meshes].map(component => component.id));
+        for (const id of item.ids) {
+          if (!ids.has(id)) {
+            throw new Error(`Unknown CAD component ${id}.`);
+          }
+        }
+        items.push({ kind: "components", ids: [...new Set(item.ids)] });
+      } else if (item.kind === "mesh_faces") {
+        const mesh = this.latestSnapshot.meshes.find(mesh => mesh.id === item.mesh_id);
+        if (!mesh || meshTopologyKey(mesh) !== item.topology_key) {
+          throw new Error(`Unknown or changed mesh topology: ${item.mesh_id}.`);
+        }
+        items.push({ kind: "mesh-face-mask", meshId: mesh.id, topologyKey: item.topology_key, faceCount: mesh.faces.length, encoding: POINT_REGION_MASK_ENCODING, data: encodePointRegionMask(maskFromIds(mesh.faces.length, item.ids)) });
+      } else {
+        if (item.source_key !== sourceKey) {
+          throw new Error(`Selection belongs to ${item.source_key}, not ${sourceKey}.`);
+        }
+        if (item.kind === "points") {
+          items.push({ kind: "point-mask", sourceKey, pointCloudPointCount: this.pointCloudSourcePointCount, encoding: POINT_REGION_MASK_ENCODING, data: encodePointRegionMask(maskFromIds(this.pointCloudSourcePointCount, item.ids)) });
+        } else {
+          if (!geometry?.index) {
+            throw new Error("This source has no resident triangle topology.");
+          }
+          items.push({ kind: "face-mask", sourceKey, faceCount: geometry.index.count / 3, topologyKey: sourceTopologyKey(geometry), encoding: POINT_REGION_MASK_ENCODING, data: encodePointRegionMask(maskFromIds(geometry.index.count / 3, item.ids)) });
+        }
+      }
+    }
+    return { kind: "selection", items: mergeRegionElements(items) };
+  }
+
+  summarizeRegionMembership(membership: PointRegionMembership): PointRegionMaskSummary {
+    validateRegionMembership(membership);
+    const bounds = new Box3();
+    const geometry = this.sourceAnalysisGeometry;
+    const sourceItems = regionElements(membership).filter(item => item.kind === "point-mask" || item.kind === "face-mask");
+    if (sourceItems.length > 0) {
+      if (!geometry) {
+        throw new Error("Exact region bounds require the resident source; progressive COPC selections are not supported here.");
+      }
+      const points = sourceRegionPoints({ kind: "selection", items: sourceItems }, geometry);
+      this.forEachResidentPoint((id, point) => {
+        if (pointRegionMaskHas(points, id)) {
+          bounds.expandByPoint(point);
+        }
+      });
+    }
+    for (const item of regionElements(membership)) {
+      if (item.kind === "mesh-face-mask") {
+        const mesh = this.latestSnapshot.meshes.find(mesh => mesh.id === item.meshId);
+        if (!mesh || meshTopologyKey(mesh) !== item.topologyKey) {
+          throw new Error(`Selection topology no longer matches ${item.meshId}.`);
+        }
+        const mask = decodePointRegionMask(item.data, item.faceCount);
+        mesh.faces.forEach((face, id) => {
+          if (pointRegionMaskHas(mask, id)) {
+            for (const vertex of face) {
+              bounds.expandByPoint(new Vector3(...mesh.vertices[vertex]!));
+            }
+          }
+        });
+      } else if (item.kind === "components") {
+        for (const id of item.ids) {
+          const component = this.latestSnapshot.shapes.find(component => component.id === id);
+          const surface = this.latestSnapshot.surfaces.find(component => component.id === id);
+          const mesh = this.latestSnapshot.meshes.find(component => component.id === id);
+          const visual = component ? this.createShapeVisual(component) : surface ? this.createSurfaceVisual(surface) : mesh ? this.createMeshVisual(mesh) : undefined;
+          if (!visual) {
+            throw new Error(`Selection refers to missing component ${id}.`);
+          }
+          bounds.expandByObject(visual);
+          disposeObject(visual);
+        }
+      }
+    }
+    if (bounds.isEmpty()) {
+      throw new Error("The region contains no geometry.");
+    }
+    const counts = regionMembershipCounts(membership);
+    const excluded = this.excludedSourcePoints(this.latestSnapshot.regions);
+    let eligiblePointCount = counts.points;
+    for (const item of regionElements(membership)) {
+      if (item.kind === "point-mask") {
+        const mask = decodePointRegionMask(item.data, item.pointCloudPointCount);
+        this.forEachResidentPoint((id, point) => {
+          if (pointRegionMaskHas(mask, id) && this.sourcePointExcluded(id, point, this.latestSnapshot.regions, excluded)) {
+            eligiblePointCount -= 1;
+          }
+        });
+      }
+    }
+    return { volume: { kind: "obb", center: bounds.getCenter(new Vector3()).toArray() as Vec3, axes: [[1,0,0],[0,1,0],[0,0,1]], halfExtents: bounds.getSize(new Vector3()).multiplyScalar(0.5).toArray().map(value => Math.max(0.001, value)) as Vec3 }, sourcePointCount: counts.points, eligiblePointCount };
+  }
+
+  private excludedSourcePoints(regions: readonly PointRegionState[]): Uint8Array | undefined {
+    if (!this.sourceAnalysisGeometry) {
+      return undefined;
+    }
+    const masks = sourceSelectionMasks(regions.filter(region => region.mode === "exclude").flatMap(region => regionElements(region.membership)), this.sourceAnalysisGeometry);
+    return sourceRemovedPoints(this.sourceAnalysisGeometry, masks);
+  }
+
+  private sourcePointExcluded(id: number, point: Vector3, regions: readonly PointRegionState[], mask?: Uint8Array): boolean {
+    return Boolean(mask && pointRegionMaskHas(mask, id)) || regionVolumeExclusions(regions).some(region => this.pointInsideVolume(point, region.volume));
+  }
+
+  setRegionDraftMembership(membership?: PointRegionMembership): void {
+    this.regionDraftMembership = membership;
+    this.syncPointRegionMembership(this.latestSnapshot);
+  }
+
+  private drawRegionHighlight(membership?: PointRegionMembership): void {
+    for (const child of [...this.regionSelectionHighlight.children]) {
+      this.regionSelectionHighlight.remove(child);
+      disposeObject(child);
+    }
+    const items = regionElements(membership);
+    if (items.length === 0) {
+      return;
+    }
+    const masks = new Map(items.filter(item => item.kind !== "components").map(item => [regionElementKey(item), decodePointRegionMask(item.data, regionMaskCount(item))]));
+    const componentIds = new Set(items.flatMap(item => item.kind === "components" ? item.ids : []));
+    const sourceFaces = items.filter(item => item.kind === "face-mask");
+    const meshFaces = items.filter(item => item.kind === "mesh-face-mask");
+    for (const entry of this.regionPickMeshes()) {
+      const positions = entry.mesh.geometry.getAttribute("position");
+      const selectedPositions: number[] = [];
+      let face = 0;
+      for (const triangle of geometryTriangles(entry.mesh.geometry)) {
+        const selected = Boolean(entry.componentId && componentIds.has(entry.componentId)) ||
+          Boolean(entry.sourceFaceIds && sourceFaces.some(item => pointRegionMaskHas(masks.get(regionElementKey(item))!, entry.sourceFaceIds![face]!))) ||
+          Boolean(entry.meshFaceIds && meshFaces.some(item => item.meshId === entry.componentId && pointRegionMaskHas(masks.get(regionElementKey(item))!, entry.meshFaceIds![face]!)));
+        if (selected) {
+          for (const id of triangle) {
+            selectedPositions.push(...new Vector3().fromBufferAttribute(positions, id).applyMatrix4(entry.mesh.matrixWorld).toArray());
+          }
+        }
+        face += 1;
+      }
+      if (selectedPositions.length > 0) {
+        for (const occluded of [false, true]) {
+          const geometry = new BufferGeometry();
+          geometry.setAttribute("position", new Float32BufferAttribute(selectedPositions, 3));
+          const material = new MeshBasicMaterial({ color: 0xe62f89, side: DoubleSide, transparent: true, opacity: occluded ? 0.16 : 0.62, depthWrite: false, depthTest: true, depthFunc: occluded ? GreaterDepth : LessEqualDepth, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, clippingPlanes: [...this.regionFocusPlanes(), ...((Array.isArray(entry.mesh.material) ? entry.mesh.material[0]! : entry.mesh.material).clippingPlanes ?? [])] });
+          const mesh = new Mesh(geometry, material);
+          mesh.renderOrder = 10_000;
+          this.regionSelectionHighlight.add(mesh);
+        }
+      }
+    }
+    if (this.cloudGroup.visible) {
+      const positions: number[] = [];
+      const selectedPoints = this.sourceAnalysisGeometry && membership ? sourceRegionPoints(membership, this.sourceAnalysisGeometry) : undefined;
+      this.forEachResidentPoint((id, point) => {
+        if (selectedPoints && pointRegionMaskHas(selectedPoints, id) && !(this.hiddenSourcePoints && pointRegionMaskHas(this.hiddenSourcePoints, id))) {
+          positions.push(...point.toArray());
+        }
+      });
+      if (positions.length > 0) {
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        const points = new Points(geometry, new PointsMaterial({ color: 0xe62f89, size: this.pointCloudBaseSize * REGION_POINT_SCALE, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false }));
+        points.renderOrder = 10_001;
+        this.regionSelectionHighlight.add(points);
+      }
+    }
+  }
+
   setRegionBrushInteractionActive(active: boolean): void {
     this.regionBrushInteractionActive = active;
     if (active) {
@@ -1415,6 +1896,9 @@ export class CadgroundViewer {
       projection: Array.from(camera.projectionMatrix.elements),
       residentPointCount: this.residentPointCount(),
       pointSize: this.pointCloudMaterial?.size,
+      source: this.sourceVisibilityKey,
+      cad: this.cadRenderKey,
+      visibility: this.latestSnapshot.visibility,
       focus,
     });
     if (this.viewportPointIdBuffer?.key !== key) {
@@ -1890,11 +2374,50 @@ export class CadgroundViewer {
     this.picturePointGeometry.delete(pictureId);
   }
 
+  querySourcePointIds(query: { volume?: SpatialVolume; exclusions?: SpatialVolume[]; pointIds?: number[]; regionId?: string; applyExclusions?: boolean }): number[] {
+    if (!this.sourceAnalysisGeometry) {
+      throw new Error("Exact source queries require resident geometry; progressive COPC exact selection is not supported.");
+    }
+    const region = query.regionId ? this.latestSnapshot.regions.find(region => region.id === query.regionId) : undefined;
+    if (query.regionId && !region) {
+      throw new Error(`Unknown region ${query.regionId}.`);
+    }
+    const items = regionElements(region?.membership);
+    if (items.some(item => item.kind === "components" || item.kind === "mesh-face-mask")) {
+      throw new Error("Point fitting requires source points/faces; use a separate region for CAD components.");
+    }
+    const exact = region?.membership && region.membership.kind !== "volume" ? sourceRegionPoints(region.membership, this.sourceAnalysisGeometry) : undefined;
+    const explicit = query.pointIds ? new Set(query.pointIds) : undefined;
+    const excluded = query.applyExclusions ? this.excludedSourcePoints(this.latestSnapshot.regions) : undefined;
+    const volume = region?.volume ?? query.volume;
+    const ids: number[] = [];
+    this.forEachResidentPoint((id, point) => {
+      if (explicit && !explicit.has(id)) {
+        return;
+      }
+      if (exact && !pointRegionMaskHas(exact, id)) {
+        return;
+      }
+      if (volume && !this.pointInsideVolume(point, volume)) {
+        return;
+      }
+      if ((query.exclusions ?? []).some(volume => this.pointInsideVolume(point, volume))) {
+        return;
+      }
+      if (query.applyExclusions && this.sourcePointExcluded(id, point, this.latestSnapshot.regions, excluded)) {
+        return;
+      }
+      ids.push(id);
+    });
+    return ids;
+  }
+
   exportPointCloudPositions(
     options: {
       maximumPoints?: number;
       volume?: SpatialVolume;
       exclusionVolumes?: SpatialVolume[];
+      regionId?: string;
     } = {},
   ): {
     positions: Float32Array;
@@ -1917,14 +2440,11 @@ export class CadgroundViewer {
       );
     }
 
-    const isEligible = (point: Vector3): boolean =>
-      (!options.volume || this.pointInsideVolume(point, options.volume)) &&
-      !(options.exclusionVolumes ?? []).some((volume) =>
-        this.pointInsideVolume(point, volume),
-      );
+    const selectedIds = new Set(this.querySourcePointIds({ volume: options.volume, exclusions: options.exclusionVolumes, regionId: options.regionId, applyExclusions: true }));
+    const isEligible = (id: number): boolean => selectedIds.has(id);
     let eligiblePointCount = 0;
-    this.forEachResidentPoint((_pointId, point) => {
-      if (isEligible(point)) {
+    this.forEachResidentPoint((pointId, point) => {
+      if (isEligible(pointId)) {
         eligiblePointCount += 1;
       }
     });
@@ -1944,8 +2464,8 @@ export class CadgroundViewer {
       sampleCount === eligiblePointCount
         ? 0
         : Math.floor(eligiblePointCount / (sampleCount * 2));
-    this.forEachResidentPoint((_pointId, point) => {
-      if (sampleIndex >= sampleCount || !isEligible(point)) {
+    this.forEachResidentPoint((pointId, point) => {
+      if (sampleIndex >= sampleCount || !isEligible(pointId)) {
         return;
       }
       if (eligibleIndex !== wantedEligibleIndex) {
@@ -1977,18 +2497,26 @@ export class CadgroundViewer {
   exportIndexedPointCloudMesh(options: {
     volume: SpatialVolume;
     exclusionVolumes?: SpatialVolume[];
+    membership?: PointRegionMembership;
   }): IndexedMeshExtraction | undefined {
-    if (!this.pointCloud) {
+    const geometry = this.sourceAnalysisGeometry;
+    if (!geometry || !this.pointCloud) {
       if (this.progressivePointClouds.size > 0) {
-        return undefined;
+        throw new Error("Exact mesh extraction is not supported for progressive COPC.");
       }
-      throw new Error("Load a point cloud before reconstructing a region.");
+      throw new Error("Load a source mesh before reconstructing a region.");
     }
+    const selected = options.membership && options.membership.kind !== "volume"
+      ? sourceSelectionMasks(regionElements(options.membership), geometry) : undefined;
+    const excluded = sourceSelectionMasks(this.latestSnapshot.regions.filter(region => region.mode === "exclude").flatMap(region => regionElements(region.membership)), geometry);
     this.pointCloud.updateMatrixWorld(true);
-    return extractIndexedMesh(this.pointCloud.geometry, {
+    return extractIndexedMesh(geometry, {
       volume: options.volume,
       exclusionVolumes: options.exclusionVolumes,
       matrixWorld: this.pointCloud.matrixWorld,
+      faceMask: selected?.faces,
+      excludedFaceMask: excluded.faces,
+
     });
   }
 
@@ -2025,12 +2553,14 @@ export class CadgroundViewer {
       return { sourcePointCount: 0, eligiblePointCount: 0 };
     }
 
+    const excludedMask = this.excludedSourcePoints(this.latestSnapshot.regions);
     let sourcePointCount = 0;
     let eligiblePointCount = 0;
-    this.forEachResidentPoint((_pointId, point) => {
+    this.forEachResidentPoint((pointId, point) => {
       if (this.pointInsideVolume(point, volume)) {
         sourcePointCount += 1;
         if (
+          !this.sourcePointExcluded(pointId, point, this.latestSnapshot.regions, excludedMask) &&
           !exclusions.some((exclusion) =>
             this.pointInsideVolume(point, exclusion),
           )
@@ -2052,6 +2582,7 @@ export class CadgroundViewer {
       options.cloudSampleLimit ?? 30_000,
       snapshot.regions,
       focus?.volume,
+      focus?.regionId,
     );
     return this.evaluateFitSample(cloud, options, focus, snapshot);
   }
@@ -3063,12 +3594,19 @@ export class CadgroundViewer {
       new Float32BufferAttribute(meshState.vertices.flat(), 3),
     );
     const indices: number[] = [];
-    for (const face of meshState.faces) {
-      for (let index = 1; index < face.length - 1; index += 1) {
-        indices.push(face[0]!, face[index]!, face[index + 1]!);
+    const faceIds: number[] = [];
+    const hiddenFaces = this.hiddenMeshFaces(meshState);
+    for (const [faceId, face] of meshState.faces.entries()) {
+      if (hiddenFaces.has(faceId)) {
+        continue;
+      }
+      for (const triangle of meshFaceTriangles(meshState.vertices, face)) {
+        indices.push(...triangle);
+        faceIds.push(faceId);
       }
     }
     geometry.setIndex(indices);
+    geometry.userData.regionMeshFaceIds = faceIds;
     geometry.computeVertexNormals();
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
@@ -3264,68 +3802,8 @@ export class CadgroundViewer {
   }
 
   private syncPointRegionMembership(snapshot: CadgroundSnapshot): void {
-    const region = snapshot.regions.find(
-      ({ id }) => id === snapshot.selectedObjectId,
-    );
-    const membership = region?.membership;
-    if (!region || !membership || membership.kind !== "point-mask") {
-      this.clearRegionMembershipHighlight();
-      return;
-    }
-    if (
-      this.regionMembershipRegionId === region.id &&
-      this.regionMembershipData === membership.data
-    ) {
-      return;
-    }
-    if (!this.hasPointCloud()) {
-      throw new Error(
-        `Cannot display ${region.id} without its point cloud.`,
-      );
-    }
-    if (membership.pointCloudPointCount !== this.pointCloudSourcePointCount) {
-      throw new Error(
-        `${region.id} belongs to a ${membership.pointCloudPointCount.toLocaleString()}-point cloud, but the loaded cloud has ${this.pointCloudSourcePointCount.toLocaleString()} source points.`,
-      );
-    }
-
-    const mask = decodePointRegionMask(
-      membership.data,
-      membership.pointCloudPointCount,
-    );
-    const positions: number[] = [];
-    this.forEachResidentPoint((pointId, worldPoint) => {
-      const byte = mask[pointId >>> 3]!;
-      if ((byte & (1 << (pointId & 7))) !== 0) {
-        const local = this.cloudGroup.worldToLocal(worldPoint.clone());
-        positions.push(local.x, local.y, local.z);
-      }
-    });
-
-    this.clearRegionMembershipHighlight();
-    const geometry = new BufferGeometry();
-    geometry.setAttribute(
-      "position",
-      new Float32BufferAttribute(Float32Array.from(positions), 3),
-    );
-    const material = new PointsMaterial({
-      color: 0xe62f89,
-      size: this.pointCloudBaseSize * REGION_POINT_SCALE,
-      sizeAttenuation: true,
-      transparent: true,
-      opacity: 1,
-      depthTest: true,
-      depthWrite: false,
-    });
-    const highlight = new Points(geometry, material);
-    highlight.name = `${region.id}-point-membership`;
-    highlight.frustumCulled = false;
-    highlight.renderOrder = 100;
-    highlight.layers.set(POINT_PICK_HIGHLIGHT_LAYER);
-    this.cloudGroup.add(highlight);
-    this.regionMembershipHighlight = highlight;
-    this.regionMembershipRegionId = region.id;
-    this.regionMembershipData = membership.data;
+    const region = snapshot.regions.find(({ id }) => id === snapshot.selectedObjectId);
+    this.drawRegionHighlight(this.regionDraftMembership ?? region?.membership);
   }
 
   private clearRegionMembershipHighlight(): void {
@@ -3411,6 +3889,7 @@ export class CadgroundViewer {
   }
 
   private syncVisibility(snapshot: CadgroundSnapshot): void {
+    this.syncSourceVisibility(snapshot);
     this.sourceMeshGroup.visible = snapshot.visibility.sourceMesh === true;
     this.cloudGroup.visible = snapshot.visibility.pointCloud;
     this.cadGroup.visible = snapshot.visibility.cad;
@@ -3450,6 +3929,7 @@ export class CadgroundViewer {
             latest.fitEvaluation.options.cloudSampleLimit,
             latest.regions,
             latest.fitEvaluation.focus?.volume,
+            latest.fitEvaluation.focus?.regionId,
           ),
           latest,
           latest.fitEvaluation.options,
@@ -3479,6 +3959,7 @@ export class CadgroundViewer {
     limit: number,
     regions: PointRegionState[],
     focusVolume?: SpatialVolume,
+    focusRegionId?: string,
   ): PointCloudSample {
     const residentPointCount = this.residentPointCount();
     if (residentPointCount === 0) {
@@ -3487,12 +3968,19 @@ export class CadgroundViewer {
     const exclusions = regions.filter(
       (region) => region.mode === "exclude",
     );
+    const excludedPointsMask = this.excludedSourcePoints(regions);
+    const focusedRegion = regions.find(region => region.id === focusRegionId);
+    const focusMask = focusedRegion?.membership && focusedRegion.membership.kind !== "volume" && this.sourceAnalysisGeometry
+      ? sourceRegionPoints(focusedRegion.membership, this.sourceAnalysisGeometry) : undefined;
+    const excludedFaces = this.sourceAnalysisGeometry ? sourceSelectionMasks(exclusions.flatMap(region => regionElements(region.membership)), this.sourceAnalysisGeometry).faces : undefined;
+    const selectedFaces = focusedRegion?.membership && focusedRegion.membership.kind !== "volume" && this.sourceAnalysisGeometry
+      ? sourceSelectionMasks(regionElements(focusedRegion.membership), this.sourceAnalysisGeometry).faces : undefined;
     const meshSource = this.sourceMesh ??
-      (this.pointCloud?.geometry.getIndex() ? this.pointCloud : undefined);
+      (this.sourceAnalysisGeometry?.getIndex() ? new Mesh(this.sourceAnalysisGeometry) : undefined);
     let supportMesh: ReturnType<typeof sourceMeshSupport> | undefined;
     if (meshSource) {
-      const volumes = exclusions.map((region) => region.volume);
-      const scope = JSON.stringify({ focusVolume, exclusions: volumes });
+      const volumes = regionVolumeExclusions(exclusions).map(region => region.volume);
+      const scope = JSON.stringify({ focusVolume, exclusions, membership: focusedRegion?.membership });
       if (
         this.fitSourceMesh?.source !== meshSource ||
         this.fitSourceMesh.scope !== scope
@@ -3500,7 +3988,7 @@ export class CadgroundViewer {
         this.fitSourceMesh = {
           source: meshSource,
           scope,
-          index: sourceMeshSupport(meshSource, focusVolume, volumes),
+          index: sourceMeshSupport(meshSource, focusVolume, volumes, faceId => (!excludedFaces || !pointRegionMaskHas(excludedFaces, faceId)) && (!selectedFaces || pointRegionMaskHas(selectedFaces, faceId))),
         };
       }
       supportMesh = this.fitSourceMesh.index;
@@ -3519,11 +4007,11 @@ export class CadgroundViewer {
     let excludedPoints = 0;
     let outsideFocusPoints = 0;
     this.forEachResidentPoint((pointId, point) => {
-      if (exclusions.some((region) => this.pointInsideRegion(point, region))) {
+      if (this.sourcePointExcluded(pointId, point, regions, excludedPointsMask)) {
         excludedPoints += 1;
         return;
       }
-      if (focusVolume && !this.pointInsideVolume(point, focusVolume)) {
+      if ((focusVolume && !this.pointInsideVolume(point, focusVolume)) || (focusMask && !pointRegionMaskHas(focusMask, pointId))) {
         outsideFocusPoints += 1;
         return;
       }
@@ -3743,7 +4231,8 @@ export class CadgroundViewer {
       return;
     }
     const mode = `exclude:${JSON.stringify(
-      exclusions.map(({ id, volume, reason }) => ({
+      exclusions.map(({ id, volume, reason, membership }) => ({
+        membership,
         id,
         volume,
         reason,
@@ -3753,6 +4242,7 @@ export class CadgroundViewer {
       return;
     }
 
+    const excludedMask = this.excludedSourcePoints(regions);
     const active = new Color(0x176584);
     const excluded = new Color(0xb9c1c5);
     for (const cloud of this.pointCloudObjects()) {
@@ -3766,9 +4256,7 @@ export class CadgroundViewer {
       for (let index = 0; index < positions.count; index += 1) {
         point.fromBufferAttribute(positions, index);
         point.applyMatrix4(cloud.matrixWorld);
-        const color = exclusions.some((region) =>
-          this.pointInsideRegion(point, region),
-        )
+        const color = this.sourcePointExcluded(cloud.geometry.getAttribute("point_id")?.getX(index) ?? index, point, regions, excludedMask)
           ? excluded
           : active;
         if (!original || color === excluded) {
@@ -3854,18 +4342,7 @@ export class CadgroundViewer {
   }
 
   private objectIsVisible(id: string, visible: boolean): boolean {
-    let object = this.owningObject(id);
-    while (object) {
-      if (!object.visible) {
-        return false;
-      }
-      object = object.parentObjectId
-        ? this.latestSnapshot.objects.find(
-            ({ id }) => id === object!.parentObjectId,
-          )
-        : undefined;
-    }
-    return visible;
+    return componentVisible(id, visible, this.latestSnapshot);
   }
 
   private objectColor(id: string, color: string): string {
@@ -4589,6 +5066,8 @@ export class CadgroundViewer {
       focus,
     );
     const idScene = new Scene();
+    const occluders = this.regionPickMeshes().map(entry => createRegionIdMesh(entry, () => [0,0,0,0], this.regionFocusPlanes(focus?.volume), height));
+    idScene.add(...occluders);
     for (const cloud of clouds) {
       const points = new Points(cloud.geometry, material);
       points.frustumCulled = false;
@@ -4617,6 +5096,7 @@ export class CadgroundViewer {
         previousClearAlpha,
       );
       material.dispose();
+      for (const occluder of occluders) disposeObject(occluder);
       target.dispose();
     }
   }
@@ -4921,7 +5401,7 @@ export class CadgroundViewer {
       this.sourceMeshGroup.visible &&
       this.sourceMesh.visible
     ) {
-      includeObjectBounds(this.sourceMesh);
+      includeObjectBounds(this.sourceMeshGroup);
     }
     if (this.cadGroup.visible) {
       for (const child of this.cadGroup.children) {
@@ -5027,7 +5507,7 @@ export class CadgroundViewer {
       this.sourceMeshGroup.visible &&
       this.sourceMesh.visible
     ) {
-      addObject(this.sourceMesh);
+      addObject(this.sourceMeshGroup);
     }
     if (this.cadGroup.visible) {
       for (const child of this.cadGroup.children) {

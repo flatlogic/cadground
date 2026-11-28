@@ -153,7 +153,7 @@ describe("external MCP HTTP boundary", () => {
       await client.connect(transport as never);
       const tools = await client.listTools();
       expect(tools.tools.map(({ name }) => name)).toContain("get_scene_state");
-      expect(tools.tools.map(({ name }) => name)).not.toContain("create_object");
+      expect(tools.tools.map(({ name }) => name)).toContain("create_object");
       expect(tools.tools.map(({ name }) => name)).not.toContain("extract_potential_surface");
       const result = await client.callTool({ name: "get_scene_state", arguments: {} });
       expect(result.isError).not.toBe(true);

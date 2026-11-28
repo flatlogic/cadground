@@ -1,11 +1,13 @@
+import { sourceMeshInstances } from "../geometry/sourceGeometry";
 import {
   BufferAttribute,
   BufferGeometry,
   Float32BufferAttribute,
   Group,
-  InstancedMesh,
   Matrix4,
   Mesh,
+  MeshStandardMaterial,
+  DoubleSide,
   Vector3,
 } from "three";
 import { PCDLoader } from "three/examples/jsm/loaders/PCDLoader.js";
@@ -59,46 +61,8 @@ const applyTransform = (
   return new Vector3();
 };
 
-interface GlbMeshInstance {
-  geometry: BufferGeometry;
-  matrix: Matrix4;
-}
-
-const glbMeshInstances = (root: Group): GlbMeshInstance[] => {
-  root.updateWorldMatrix(true, true);
-  const instances: GlbMeshInstance[] = [];
-  root.traverse((object) => {
-    if (!(object instanceof Mesh)) {
-      return;
-    }
-    const position = object.geometry.getAttribute("position");
-    if (!position || position.count === 0) {
-      return;
-    }
-    if (object instanceof InstancedMesh) {
-      const instanceMatrix = new Matrix4();
-      for (let index = 0; index < object.count; index += 1) {
-        object.getMatrixAt(index, instanceMatrix);
-        instances.push({
-          geometry: object.geometry,
-          matrix: new Matrix4().multiplyMatrices(
-            object.matrixWorld,
-            instanceMatrix,
-          ),
-        });
-      }
-      return;
-    }
-    instances.push({
-      geometry: object.geometry,
-      matrix: object.matrixWorld.clone(),
-    });
-  });
-  return instances;
-};
-
 const flattenGlbMeshes = (root: Group): BufferGeometry => {
-  const instances = glbMeshInstances(root);
+  const instances = sourceMeshInstances(root, true);
   if (instances.length === 0) {
     throw new Error("The GLB contains no renderable triangle mesh.");
   }
@@ -109,7 +73,7 @@ const flattenGlbMeshes = (root: Group): BufferGeometry => {
   for (const instance of instances) {
     const position = instance.geometry.getAttribute("position")!;
     vertexCount += position.count;
-    indexCount += instance.geometry.getIndex()?.count ?? position.count;
+    indexCount += instance.faceCount * 3;
     hasVertexColors &&= Boolean(instance.geometry.getAttribute("color"));
   }
   if (vertexCount >= 2 ** 32) {
@@ -145,7 +109,7 @@ const flattenGlbMeshes = (root: Group): BufferGeometry => {
       }
     }
     const sourceIndices = instance.geometry.getIndex();
-    const sourceIndexCount = sourceIndices?.count ?? sourcePositions.count;
+    const sourceIndexCount = instance.faceCount * 3;
     for (let index = 0; index < sourceIndexCount; index += 1) {
       indices[indexOffset + index] =
         vertexOffset + (sourceIndices?.getX(index) ?? index);
@@ -159,7 +123,7 @@ const flattenGlbMeshes = (root: Group): BufferGeometry => {
   if (colors) {
     geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
   }
-  geometry.setIndex(new BufferAttribute(indices, 1));
+  if (indexCount > 0) geometry.setIndex(new BufferAttribute(indices, 1));
   return geometry;
 };
 
@@ -188,14 +152,14 @@ const parseGlb = async (
   }
   sourceMesh.position.copy(translation);
   sourceMesh.updateWorldMatrix(true, true);
+  geometry.userData.sourceTransform = sourceMesh.matrix.toArray();
   return {
     geometry,
-    sourceMesh,
+    sourceMesh: geometry.index ? sourceMesh : undefined,
     sourceMeshStatistics: {
       vertexCount: geometry.getAttribute("position").count,
       faceCount:
-        (geometry.getIndex()?.count ??
-          geometry.getAttribute("position").count) / 3,
+        (geometry.getIndex()?.count ?? 0) / 3,
     },
   };
 };
@@ -216,9 +180,21 @@ const parsePointCloud = (
     throw new Error("CADground supports GLB, PCD, and PLY scene files.");
   }
 
-  applyTransform(geometry, transform);
+  const translation = applyTransform(geometry, transform);
+  const matrix = new Matrix4();
+  if (transform?.sourceUpAxis === "Y") matrix.makeRotationX(Math.PI / 2);
+  if (transform?.scale !== undefined) matrix.scale(new Vector3().setScalar(transform.scale));
+  matrix.setPosition(translation);
+  geometry.userData.sourceTransform = matrix.toArray();
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
+  if (geometry.index) {
+    geometry.computeVertexNormals();
+    const sourceMesh = new Group();
+    sourceMesh.userData.sourceTransform = geometry.userData.sourceTransform;
+    sourceMesh.add(new Mesh(geometry.clone(), new MeshStandardMaterial({ color: 0xffffff, vertexColors: geometry.hasAttribute("color"), side: DoubleSide, roughness: 1 })));
+    return { geometry, name, sourceMesh, sourceMeshStatistics: { vertexCount: geometry.getAttribute("position").count, faceCount: geometry.index.count / 3 } };
+  }
   return { geometry, name };
 };
 

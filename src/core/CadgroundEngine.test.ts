@@ -947,12 +947,10 @@ describe("CadgroundEngine", () => {
     expect(restored.snapshot().regions[0]?.name).toBe(
       "Upper antenna repair",
     );
-    expect(() =>
-      restored.updateRegion(region.id, {
-        mode: "exclude",
-        reason: "Noise",
-      }),
-    ).toThrow("inspection regions");
+    expect(restored.updateRegion(region.id, {
+      mode: "exclude",
+      reason: "Noise",
+    })).toMatchObject({ mode: "exclude", membership: region.membership });
   });
 
   it("creates, updates, restores, and validates polygon meshes", () => {

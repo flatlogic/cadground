@@ -2,6 +2,7 @@
 
 ## 0.3.0 — release preparation
 
+- Mark and highlight source points, mesh faces and whole CAD components, including mesh-only projects. Assign exact scan selections to objects for reversible hide/show, exclude exact geometry from fitting, and export retained textured source plus CAD as GLB. See [scan selections and export](docs/scan-selections.md) for UI/MCP usage and export scope compatibility.
 - Keep Claude in built-in chat through the shared ACP client, with a separately installed `claude-agent-acp` connector. Remove the Anthropic SDK and its platform runtimes from CADground's dependencies and application package. Follow the [README setup steps](README.md#using-claude-special-treatment-included) before using Claude after this update; saved project conversations are retained.
 - License CADground-owned source under the GNU General Public License, version 3 only (`GPL-3.0-only`). Update the source and application package metadata, README badge, notices and contribution terms together.
 - Preserve Optelos and Flatlogic attribution and the separate licenses of dependencies, fonts, model catalogs and example datasets.

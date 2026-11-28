@@ -86,7 +86,7 @@ describe("sceneExchange", () => {
 
     expect(parsed).toMatchObject({
       format: "cadground-scene",
-      version: 2,
+      version: 3,
       reconstructionId: "run-1",
       sessionRevision: 12,
       modelRevision: document.scene.modelRevision,

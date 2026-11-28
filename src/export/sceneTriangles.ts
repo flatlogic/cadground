@@ -1,3 +1,4 @@
+import { meshFaceTriangles } from "../geometry/meshFaceTriangles";
 import { Euler, Matrix4, Vector3 } from "three";
 import type { SharedSceneState } from "../bridge/protocol";
 import type {
@@ -145,14 +146,8 @@ const triangulateFaces = (
         throw new Error(`${label} contains an invalid face index ${index}.`);
       }
     }
-    const first = vertices[face[0]!]!;
-    for (let index = 1; index < face.length - 1; index += 1) {
-      pushTriangle(
-        triangles,
-        first,
-        vertices[face[index]!]!,
-        vertices[face[index + 1]!]!,
-      );
+    for (const [a, b, c] of meshFaceTriangles(vertices, face)) {
+      pushTriangle(triangles, vertices[a!]!, vertices[b!]!, vertices[c!]!);
     }
   }
   return triangles;

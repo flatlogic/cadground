@@ -144,7 +144,7 @@ You can stop at measurements and a report when that is all the task requires.
 
 Ask for PDF or an editable document when your agent has the tools to generate it; HTML or Markdown plus CSV also work. Open **Files → Outputs**, review the generated files and select **Download**. Use **Refresh files** if a newly saved result has not appeared yet.
 
-For geometry, use **Geometry tools** to export **STEP**, **STL** or **CADground JSON**. STEP transfers reconstructed or imported CAD geometry; reconstruct the required parts before exporting a raw scan as CAD. Check scale and orientation in the receiving application. Keep the original scan and reference files alongside the deliverables.
+For geometry, use **Geometry tools** to export **GLB**, **STEP**, **STL** or **CADground JSON**. GLB includes retained textured scan geometry and CAD; choose **Visible** or **All**. Mark region can select and highlight points, mesh faces or whole CAD components, and assigning a region to an object lets you hide/show that original scan part. See [scan selections and export](docs/scan-selections.md). STEP transfers reconstructed or imported CAD geometry. Check scale and orientation in the receiving application. Keep the original scan and reference files alongside the deliverables.
 
 </details>
 

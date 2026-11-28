@@ -44,6 +44,8 @@ import {
 } from "../persistence/sceneExchange";
 import { objectGeometrySignature } from "../validation/objectGeometrySignature";
 import { SessionHub } from "./SessionHub";
+import { meshTopologyKey, maskFromIds } from "../geometry/regionMembership";
+import { encodePointRegionMask } from "../geometry/pointRegionMask";
 
 const identityVolume = (
   min: Vec3,
@@ -943,6 +945,47 @@ describe("SessionHub", () => {
       vertices: expect.any(Array),
       faces: [[0, 1, 2]],
     });
+  });
+
+  it("exports exact scoped geometry and publishes selection assets through project files", async () => {
+    cloudRoot = await mkdtemp(join(tmpdir(), "cadground-selection-export-test-"));
+    hub = new SessionHub("127.0.0.1", 0, join(cloudRoot, "clouds"), undefined,
+      join(cloudRoot, "conversions"), join(cloudRoot, "poisson"), join(cloudRoot, "geometry"),
+      join(cloudRoot, "reconstructions"), "selection-export-test", join(cloudRoot, "state"));
+    await hub.start();
+    const engine = new CadgroundEngine();
+    const mesh = engine.addMesh([[0,0,0],[1,0,0],[0,1,0],[1,1,0]], [[0,1,2],[1,3,2]], "Selected mesh");
+    const region = engine.addRegion(identityVolume([-1,-1,-1], [2,2,1]), 0, 0, "inspect", undefined, "First face", {
+      kind: "selection", items: [{ kind: "mesh-face-mask", meshId: mesh.id, topologyKey: meshTopologyKey(mesh), faceCount: 2,
+        encoding: "base64-bitset-lsb0-v1", data: encodePointRegionMask(maskFromIds(2, [0])) }],
+    });
+    engine.createObject(sceneObjectFor({ id: "hidden-face", componentIds: [], sourceRegionIds: [region.id], visible: false, assignedDroneId: undefined, status: "planned" }));
+    const document = documentFor("selection-export", "Mesh only");
+    document.scene = { ...document.scene, ...engine.snapshot(), pointCloud: { ...document.scene.pointCloud, pointCount: 0 } };
+    const browser = await openSocket(`${hub.origin.replace("http", "ws")}/ws`);
+    sockets.push(browser);
+    const bootstrap = nextMessage(browser, "session.bootstrap");
+    browser.send(JSON.stringify({ kind: "hello", pageId: "export-page", protocolVersion: BROWSER_PROTOCOL_VERSION, document }));
+    await bootstrap;
+
+    const scene = await hub.call({ type: "scene.get", args: { meshTopology: "summary" } }) as {
+      meshes: Array<{ geometryAsset: { url: string } }>;
+      regions: Array<{ membershipAsset: { url: string } }>;
+    };
+    const geometry = await (await fetch(`${hub.origin}${scene.meshes[0]!.geometryAsset.url}`)).json();
+    expect(geometry).toMatchObject({ meshId: mesh.id, topologyKey: meshTopologyKey(mesh), renderedTriangleFaceIds: [0,1] });
+    const selection = await (await fetch(`${hub.origin}${scene.regions[0]!.membershipAsset.url}`)).json();
+    expect(selection).toEqual({ membership: region.membership });
+
+    const exported = await hub.call({ type: "scene.export", args: { format: "glb", projectFilePath: "outputs/visible.glb" } }) as {
+      url: string; scope: string; sceneRevision: number; counts: { cadTriangles: number };
+    };
+    expect(exported).toMatchObject({ scope: "visible", sceneRevision: 1, counts: { cadTriangles: 1 } });
+    const bytes = new Uint8Array(await (await fetch(`${hub.origin}${exported.url}`)).arrayBuffer());
+    expect(new DataView(bytes.buffer).getUint32(0, true)).toBe(0x46546c67);
+    const all = await hub.call({ type: "scene.export", args: { format: "stl", scope: "all", projectFilePath: "outputs/all.stl" } });
+    expect(all).toMatchObject({ scope: "all", counts: { cadTriangles: 2 } });
+    await expect(hub.call({ type: "scene.export", args: { format: "glb", projectFilePath: "outputs/visible.glb" } })).rejects.toThrow(/exist/);
   });
 
   it("returns compact scene reads without transferring mesh topology", async () => {

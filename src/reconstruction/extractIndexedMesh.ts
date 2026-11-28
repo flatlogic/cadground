@@ -5,6 +5,7 @@ import {
 } from "three";
 import type { SpatialVolume, Vec3 } from "../core/types";
 import { pointInsideSpatialVolume } from "../geometry/spatialVolume";
+import { pointRegionMaskHas } from "../geometry/pointRegionMask";
 
 export interface IndexedMeshExtractionStatistics {
   sourceVertexCount: number;
@@ -21,6 +22,8 @@ export interface IndexedMeshExtractionStatistics {
 
 export interface IndexedMeshExtraction {
   method: "source-topology";
+  sourceFaceIds: number[];
+  sourcePointIds: number[];
   vertices: Vec3[];
   faces: [number, number, number][];
   statistics: IndexedMeshExtractionStatistics;
@@ -31,6 +34,10 @@ interface ExtractIndexedMeshOptions {
   volume: SpatialVolume;
   exclusionVolumes?: SpatialVolume[];
   matrixWorld?: Matrix4;
+  faceMask?: Uint8Array;
+  excludedFaceMask?: Uint8Array;
+  pointMask?: Uint8Array;
+  excludedPointMask?: Uint8Array;
 }
 
 const insideVolume = (
@@ -114,6 +121,8 @@ export const extractIndexedMesh = (
     transformed[sourceIndex * 3 + 2] = point.z;
     if (
       insideVolume(point, volume) &&
+      (!options.pointMask || pointRegionMaskHas(options.pointMask, sourceIndex)) &&
+      (!options.excludedPointMask || !pointRegionMaskHas(options.excludedPointMask, sourceIndex)) &&
       !exclusions.some((exclusion) =>
         insideVolume(point, exclusion),
       )
@@ -124,6 +133,7 @@ export const extractIndexedMesh = (
   }
 
   const sourceFaces: [number, number, number][] = [];
+  const originalFaceIds: number[] = [];
   let droppedFaceCount = 0;
   for (let offset = 0; offset < index.count; offset += 3) {
     const a = index.getX(offset);
@@ -142,11 +152,14 @@ export const extractIndexedMesh = (
     ) {
       throw new Error("The loaded source mesh contains an invalid face index.");
     }
-    if (!eligible[a] || !eligible[b] || !eligible[c]) {
+    if (!eligible[a] || !eligible[b] || !eligible[c] ||
+        (options.faceMask && !pointRegionMaskHas(options.faceMask, offset / 3)) ||
+        (options.excludedFaceMask && pointRegionMaskHas(options.excludedFaceMask, offset / 3))) {
       droppedFaceCount += 1;
       continue;
     }
     sourceFaces.push([a, b, c]);
+    originalFaceIds.push(offset / 3);
   }
   if (sourceFaces.length === 0) {
     throw new Error(
@@ -173,7 +186,8 @@ export const extractIndexedMesh = (
 
   const faces: [number, number, number][] = [];
   let droppedDegenerateFaceCount = 0;
-  for (const [sourceA, sourceB, sourceC] of sourceFaces) {
+  const sourceFaceIds: number[] = [];
+  for (const [sourceFaceIndex, [sourceA, sourceB, sourceC]] of sourceFaces.entries()) {
     const a = mappedVertex(sourceA);
     const b = mappedVertex(sourceB);
     const c = mappedVertex(sourceC);
@@ -187,6 +201,7 @@ export const extractIndexedMesh = (
       continue;
     }
     faces.push([a, b, c]);
+    sourceFaceIds.push(originalFaceIds[sourceFaceIndex]!);
   }
   if (faces.length === 0) {
     throw new Error("The selected source topology contains no usable faces.");
@@ -219,6 +234,8 @@ export const extractIndexedMesh = (
 
   return {
     method: "source-topology",
+    sourceFaceIds,
+    sourcePointIds: [...remap.keys()],
     vertices,
     faces,
     statistics: {

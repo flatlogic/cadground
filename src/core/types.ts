@@ -224,6 +224,8 @@ export interface PointGeometryAsset {
   scope: PointGeometryScope;
   subsetOf?: string;
   sourceOrigin?: Vec3;
+  /** Internal bridge-to-worker source IDs; never included in ordinary MCP results. */
+  selectedPointIds?: number[];
   query?: {
     volume?: SpatialVolume;
     exclusions?: SpatialVolume[];
@@ -506,6 +508,9 @@ export interface MeshReconstructionProvenance {
   scopeFraction?: number;
   support?: ReconstructionSupportReport;
   sourcePointIds?: number[];
+  sourceFaceIds?: number[];
+  sourceKey?: string;
+  sourceTopologyKey?: string;
   pictureIds?: string[];
   asset?: {
     id: string;
@@ -519,6 +524,8 @@ export interface MeshReconstructionProvenance {
 }
 
 export interface MeshState {
+  topologyKey?: string;
+  geometryAsset?: { projectFilePath: string; url: string };
   ifc?: IfcElement;
   id: string;
   name: string;
@@ -540,11 +547,59 @@ export interface PointRegionPointMaskMembership {
   data: string;
 }
 
+export interface RegionFaceMaskMembership {
+  kind: "face-mask";
+  encoding: "base64-bitset-lsb0-v1";
+  sourceKey: string;
+  topologyKey: string;
+  faceCount: number;
+  data: string;
+}
+
+export interface RegionMeshMaskMembership {
+  kind: "mesh-face-mask";
+  encoding: "base64-bitset-lsb0-v1";
+  meshId: string;
+  topologyKey: string;
+  faceCount: number;
+  data: string;
+}
+
+export type RegionElementMembership =
+  | PointRegionPointMaskMembership
+  | RegionFaceMaskMembership
+  | RegionMeshMaskMembership
+  | { kind: "components"; ids: string[] };
+
 export type PointRegionMembership =
   | { kind: "volume" }
-  | PointRegionPointMaskMembership;
+  | PointRegionPointMaskMembership
+  | { kind: "selection"; items: RegionElementMembership[] };
+
+export type ExactRegionSelection =
+  | { kind: "points" | "faces"; source_key: string; ids: number[] }
+  | { kind: "mesh_faces"; mesh_id: string; topology_key: string; ids: number[] }
+  | { kind: "components"; ids: string[] };
+
+export type RegionSelection =
+  | ExactRegionSelection
+  | { items: ExactRegionSelection[] }
+  | { kind: "unassigned" }
+  | { project_file_path: string }
+  | { membership: PointRegionMembership };
+
+export interface PointRegionPatch {
+  name?: string;
+  mode?: PointRegionMode;
+  reason?: string;
+  volume?: SpatialVolume;
+  membership?: PointRegionMembership;
+  sourcePointCount?: number;
+  eligiblePointCount?: number;
+}
 
 export interface PointRegionState {
+  membershipAsset?: { projectFilePath: string; url: string };
   id: string;
   name: string;
   volume: SpatialVolume;
@@ -756,6 +811,7 @@ export interface SceneObjectState {
   relationships: string[];
   status: SceneObjectStatus;
   componentIds: string[];
+  sourceRegionIds?: string[];
   inferredComponentIds?: string[];
   childObjectIds?: string[];
   parentObjectId?: string;
@@ -1067,7 +1123,8 @@ export type CadgroundCommand =
   | {
       type: "region.add";
       args: {
-        volume: SpatialVolume;
+        volume?: SpatialVolume;
+        selection?: RegionSelection;
         sourcePointCount?: number;
         eligiblePointCount?: number;
         mode?: PointRegionMode;
@@ -1078,12 +1135,7 @@ export type CadgroundCommand =
     }
   | {
       type: "region.update";
-      args: {
-        id: string;
-        mode: PointRegionMode;
-        reason?: string;
-        name?: string;
-      };
+      args: PointRegionPatch & { id: string; selection?: RegionSelection };
     }
   | { type: "region.delete"; args: { id: string } }
   | {
