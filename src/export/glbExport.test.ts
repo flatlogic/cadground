@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Matrix4 } from "three";
+import { Color, Matrix4, Mesh, MeshStandardMaterial } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CadgroundEngine } from "../core/CadgroundEngine";
 import type { BrowserSceneDocument } from "../bridge/protocol";
 import type { PointRegionMembership, SceneObjectState } from "../core/types";
@@ -125,7 +126,7 @@ export const texturedFixture = () => {
 const fixture = async () => {
   const source = texturedFixture();
   const loaded = await loadGlbExportSource(source);
-  const engine = new CadgroundEngine();
+  const engine = new CadgroundEngine(loaded.geometry);
   engine.setVisibility({ sourceMesh: true, pointCloud: false, cad: true });
   const membership: PointRegionMembership = {
     kind: "selection",
@@ -168,10 +169,145 @@ const fixture = async () => {
       },
     },
   });
-  return { source, engine, region, document };
+  return { source, engine, region, document, geometry: loaded.geometry };
 };
 
 describe("textured scoped GLB export", () => {
+  it.each(["points-first", "faces-first"])(
+    "rejects legacy mixed ownership regardless of %s ordering",
+    async (order) => {
+      const { source, engine, document } = await fixture();
+      const pointRegion = engine.addRegion(
+        volume,
+        3,
+        3,
+        "inspect",
+        undefined,
+        "Points",
+        {
+          kind: "point-mask",
+          sourceKey: "shared-file:fixture",
+          pointCloudPointCount: 8,
+          encoding: "base64-bitset-lsb0-v1",
+          data: encodePointRegionMask(maskFromIds(8, [0, 1, 2])),
+        },
+      );
+      const invalid = document();
+      invalid.scene.objects.push(owner("point-owner", pointRegion.id));
+      if (order === "points-first") {
+        invalid.scene.objects.reverse();
+      }
+      for (const scope of ["visible", "all"] as const) {
+        await expect(exportGlbScene(invalid, scope, source)).rejects.toThrow(
+          /1 source elements are already owned/,
+        );
+      }
+    },
+  );
+
+  it("exports valid point/face reassignment after hide, show and save/reload", async () => {
+    const { source, engine, region, document, geometry } = await fixture();
+    const pointRegion = engine.addRegion(
+      volume,
+      3,
+      3,
+      "inspect",
+      undefined,
+      "Points",
+      {
+        kind: "point-mask",
+        sourceKey: "shared-file:fixture",
+        pointCloudPointCount: 8,
+        encoding: "base64-bitset-lsb0-v1",
+        data: encodePointRegionMask(maskFromIds(8, [0, 1, 2])),
+      },
+    );
+    engine.updateObject("Sofa", { sourceRegionIds: [] });
+    engine.createObject(owner("point-owner", pointRegion.id));
+    const face = structuredClone(region.membership) as Extract<
+      PointRegionMembership,
+      { kind: "selection" }
+    >;
+    face.items[0] = {
+      ...(face.items[0] as Extract<
+        (typeof face.items)[number],
+        { kind: "face-mask" }
+      >),
+      data: encodePointRegionMask(maskFromIds(4, [1])),
+    };
+    const adjacent = engine.addRegion(
+      volume,
+      0,
+      0,
+      "inspect",
+      undefined,
+      "Adjacent face",
+      face,
+    );
+    engine.createObject(owner("adjacent", adjacent.id));
+    engine.updateObject("point-owner", { visible: false });
+    engine.restore(JSON.parse(JSON.stringify(document().scene)), geometry);
+    expect(
+      (await exportGlbScene(document(), "visible", source)).counts.sourceFaces,
+    ).toBe(3);
+    expect(
+      (await exportGlbScene(document(), "all", source)).counts.sourceFaces,
+    ).toBe(4);
+    engine.updateObject("point-owner", { visible: true });
+    expect(
+      (await exportGlbScene(document(), "visible", source)).counts.sourceFaces,
+    ).toBe(4);
+  });
+
+  it("does not hide a visible face by combining different owners' partial point selections", async () => {
+    const { source, engine, document } = await fixture();
+    for (const [index, ids] of [[0], [1, 2]].entries()) {
+      const region = engine.addRegion(
+        volume,
+        ids.length,
+        ids.length,
+        "inspect",
+        undefined,
+        "Partial",
+        {
+          kind: "point-mask",
+          sourceKey: "shared-file:fixture",
+          pointCloudPointCount: 8,
+          encoding: "base64-bitset-lsb0-v1",
+          data: encodePointRegionMask(maskFromIds(8, ids)),
+        },
+      );
+      engine.createObject({
+        ...owner(`partial-${index}`, region.id),
+        visible: false,
+      });
+    }
+    expect(
+      (await exportGlbScene(document(), "visible", source)).counts.sourceFaces,
+    ).toBe(4);
+  });
+
+  it("keeps source materials and embedded textures when source owners have colour overrides", async () => {
+    const { source, engine, document } = await fixture();
+    engine.updateObject("Sofa", { color: "#ff0000" });
+    const original = parseGlbContainer(source.bytes);
+    for (const scope of ["visible", "all"] as const) {
+      const exported = parseGlbContainer(
+        (await exportGlbScene(document(), scope, source)).bytes,
+      );
+      expect(exported.json.materials).toEqual(original.json.materials);
+      const imageBytes = (container: typeof original) => {
+        const view =
+          container.json.bufferViews![container.json.images![0]!.bufferView!]!;
+        return container.binary.slice(
+          view.byteOffset,
+          (view.byteOffset ?? 0) + view.byteLength,
+        );
+      };
+      expect(imageBytes(exported)).toEqual(imageBytes(original));
+    }
+  });
+
   it("round trips exact face hiding, shared vertices, instance transforms, embedded texture and CAD scale", async () => {
     const { source, engine, document } = await fixture();
     engine.updateObject("Sofa", { visible: false });
@@ -429,4 +565,111 @@ describe("textured scoped GLB export", () => {
       (await exportGlbScene(document(), "visible")).counts.cadTriangles,
     ).toBe(1);
   });
+});
+
+describe("CAD GLB object colours", () => {
+  it.each(["visible", "all"] as const)(
+    "uses viewport colours and reloads them correctly for %s scope",
+    async (scope) => {
+      const engine = new CadgroundEngine();
+      const box = engine.updateComponent(engine.addShape("box").id, {
+        name: "OwnedBox",
+      });
+      const surface = engine.addSurface("plane", { name: "OwnedSurface" });
+      const mesh = engine.addMesh(
+        [
+          [0, 0, 0],
+          [1, 0, 0],
+          [0, 1, 0],
+        ],
+        [[0, 1, 2]],
+        "OwnedMesh",
+      );
+      const unowned = engine.updateComponent(engine.addShape("box").id, {
+        name: "UnownedBox",
+      });
+      const hidden = engine.updateComponent(engine.addShape("box").id, {
+        name: "HiddenBox",
+      });
+      const makeOwner = (id: string, componentIds: string[], color: string) =>
+        engine.createObject({
+          ...owner(id, ""),
+          sourceRegionIds: [],
+          componentIds,
+          color,
+        });
+      makeOwner("red-wall", [box.id], "#ff0000");
+      makeOwner("green-surface", [surface.id], "#00ff00");
+      makeOwner("blue-mesh", [mesh.id], "#0000ff");
+      makeOwner("sibling", [], "#ff0000");
+      makeOwner("outer-sibling", [], "#ff0000");
+      const parent = engine.mergeObjects(
+        ["blue-mesh", "sibling"],
+        "Parent",
+        "#ff00ff",
+      );
+      engine.mergeObjects([parent.id, "outer-sibling"], "Outermost", "#eae6dd");
+      makeOwner("hidden-owner", [hidden.id], "#00ffff");
+      engine.updateObject("hidden-owner", { visible: false });
+      engine.setVisibility({ cad: true, pointCloud: false, sourceMesh: false });
+      const document: BrowserSceneDocument = {
+        source: { kind: "model", id: "colours.glb", name: "colours.glb" },
+        scene: {
+          ...engine.snapshot(),
+          coordinates: { units: "meters", upAxis: "Z", handedness: "right" },
+          pointCloud: {
+            name: "CAD",
+            pointCount: 0,
+            centroid: [0, 0, 0],
+            volume,
+          },
+        },
+      };
+      const result = await exportGlbScene(document, scope);
+      const expected = new Map([
+        [box.name, "#ff0000"],
+        [surface.name, "#00ff00"],
+        [mesh.name, "#eae6dd"],
+        [unowned.name, unowned.color],
+      ]);
+      if (scope === "all") {
+        expected.set(hidden.name, "#00ffff");
+      }
+      const { json } = parseGlbContainer(result.bytes);
+      const meshes = json.meshes as Array<{
+        name: string;
+        primitives: Array<{ material: number }>;
+      }>;
+      expect(meshes.map((mesh) => mesh.name).sort()).toEqual(
+        [...expected.keys()].sort(),
+      );
+      for (const mesh of meshes) {
+        const material = json.materials![mesh.primitives[0]!.material]!;
+        const factor = (
+          material.pbrMetallicRoughness as { baseColorFactor: number[] }
+        ).baseColorFactor;
+        const linear = new Color(expected.get(mesh.name)!).toArray();
+        factor
+          .slice(0, 3)
+          .forEach((value, index) =>
+            expect(value).toBeCloseTo(linear[index]!, 7),
+          );
+        expect(factor[3]).toBe(1);
+      }
+      const reloaded = await new GLTFLoader().parseAsync(
+        new Uint8Array(result.bytes).buffer,
+        "",
+      );
+      const colours = new Map<string, string>();
+      reloaded.scene.traverse((object) => {
+        if (object instanceof Mesh) {
+          colours.set(
+            object.name,
+            `#${(object.material as MeshStandardMaterial).color.getHexString()}`,
+          );
+        }
+      });
+      expect(colours).toEqual(expected);
+    },
+  );
 });

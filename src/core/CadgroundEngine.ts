@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Vector3, type BufferGeometry } from "three";
 import { regionElements, regionMembershipCounts, validateRegionMembership, validateRegionOwnership, meshTopologyKey } from "../geometry/regionMembership";
 import { triangleHasArea } from "../geometry/triangleDistance";
 import { modelRotation } from "../geometry/modelRotation";
@@ -234,7 +234,7 @@ export class CadgroundEngine {
     options: CameraPictureOptions,
   ) => RenderedCameraCapture | Promise<RenderedCameraCapture>;
 
-  constructor() {
+  constructor(private sourceGeometry: BufferGeometry | null = null) {
     this.drones.set(
       this.selectedDroneId,
       this.createDroneRecord(this.selectedDroneId, "Drone 01"),
@@ -275,7 +275,7 @@ export class CadgroundEngine {
     };
   }
 
-  restore(snapshot: CadgroundSnapshot): CadgroundSnapshot {
+  restore(snapshot: CadgroundSnapshot, sourceGeometry = this.sourceGeometry): CadgroundSnapshot {
     const restoredDrones = new Map<string, DroneRecord>();
     let nextDroneId = 1;
     const droneCandidates =
@@ -445,6 +445,7 @@ export class CadgroundEngine {
       entityIds,
       restoredRegions,
       restoredDrones,
+      sourceGeometry,
     );
 
     const restoredSelection = snapshot.selectedObjectId;
@@ -462,6 +463,7 @@ export class CadgroundEngine {
 
     this.restoring = true;
     try {
+      this.sourceGeometry = sourceGeometry;
       this.drones.clear();
       for (const [id, drone] of restoredDrones) {
         this.drones.set(id, drone);
@@ -1683,7 +1685,17 @@ export class CadgroundEngine {
     });
   }
 
-  createObject(object: SceneObjectState): SceneObjectState {
+  private regionsWithMemberships(memberships: ReadonlyMap<string, PointRegionMembership>): Map<string, PointRegionState> {
+    const regions = new Map(this.regions);
+    for (const [id, membership] of memberships) {
+      const region = { ...cloneRegion(this.requireRegion(id)), membership: structuredClone(membership) };
+      this.validateRegion(region);
+      regions.set(id, region);
+    }
+    return regions;
+  }
+
+  createObject(object: SceneObjectState, regionMemberships: ReadonlyMap<string, PointRegionMembership> = new Map()): SceneObjectState {
     if (
       this.objects.has(object.id) ||
       this.hasCadComponent(object.id) ||
@@ -1691,14 +1703,18 @@ export class CadgroundEngine {
     ) {
       throw new Error(`Scene ID ${object.id} already exists.`);
     }
+    const regions = this.regionsWithMemberships(regionMemberships);
     const next = cloneObject(object);
-    next.componentIds = [...new Set([...next.componentIds, ...this.regionComponentIds(next.sourceRegionIds)])];
+    next.componentIds = [...new Set([...next.componentIds, ...this.regionComponentIds(next.sourceRegionIds, regions)])];
+    const objects = new Map(this.objects);
+    objects.set(next.id, next);
+    this.validateCurrentObjects(objects, regions);
+    for (const [id, region] of regions) {
+      this.regions.set(id, region);
+    }
     this.objects.set(next.id, next);
-    try {
-      this.validateCurrentObjects();
-    } catch (error) {
-      this.objects.delete(next.id);
-      throw error;
+    if (regionMemberships.size > 0) {
+      this.touchModel();
     }
     this.emit();
     return cloneObject(next);
@@ -1707,6 +1723,7 @@ export class CadgroundEngine {
   updateObject(
     id: string,
     patch: Partial<Omit<SceneObjectState, "id">>,
+    regionMemberships: ReadonlyMap<string, PointRegionMembership> = new Map(),
   ): SceneObjectState {
     const current = this.requireObject(id);
     const methodChanged =
@@ -1740,17 +1757,21 @@ export class CadgroundEngine {
       ...structuredClone(patch),
       id,
     };
+    const regions = this.regionsWithMemberships(regionMemberships);
     const previousRegionComponents = new Set(this.regionComponentIds(current.sourceRegionIds));
     next.componentIds = [...new Set([
       ...(patch.componentIds ?? next.componentIds.filter(componentId => !previousRegionComponents.has(componentId))),
-      ...this.regionComponentIds(next.sourceRegionIds),
+      ...this.regionComponentIds(next.sourceRegionIds, regions),
     ])];
+    const objects = new Map(this.objects);
+    objects.set(id, next);
+    this.validateCurrentObjects(objects, regions);
+    for (const [regionId, region] of regions) {
+      this.regions.set(regionId, region);
+    }
     this.objects.set(id, next);
-    try {
-      this.validateCurrentObjects();
-    } catch (error) {
-      this.objects.set(id, current);
-      throw error;
+    if (regionMemberships.size > 0) {
+      this.touchModel();
     }
     this.emit();
     return cloneObject(next);
@@ -2610,16 +2631,16 @@ export class CadgroundEngine {
     }
   }
 
-  private validateCurrentObjects(): void {
-    this.validateRegionComponents([...this.regions.values()], this.meshes, new Set([...this.shapes.keys(), ...this.surfaces.keys(), ...this.meshes.keys()]));
+  private validateCurrentObjects(objects = this.objects, regions = this.regions): void {
+    this.validateRegionComponents([...regions.values()], this.meshes, new Set([...this.shapes.keys(), ...this.surfaces.keys(), ...this.meshes.keys()]));
     this.validateObjects(
-      this.objects,
+      objects,
       new Set([
         ...this.shapes.keys(),
         ...this.surfaces.keys(),
         ...this.meshes.keys(),
       ]),
-      this.regions,
+      regions,
       this.drones,
     );
   }
@@ -2629,8 +2650,9 @@ export class CadgroundEngine {
     entityIds: ReadonlySet<string>,
     regions: ReadonlyMap<string, PointRegionState>,
     drones: ReadonlyMap<string, DroneRecord>,
+    sourceGeometry = this.sourceGeometry,
   ): void {
-    validateRegionOwnership([...objects.values()], [...regions.values()]);
+    validateRegionOwnership([...objects.values()], [...regions.values()], sourceGeometry);
     const componentOwners = new Map<string, string>();
     for (const object of objects.values()) {
       if (entityIds.has(object.id) || regions.has(object.id)) {

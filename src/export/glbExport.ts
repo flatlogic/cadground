@@ -15,6 +15,7 @@ import {
   geometryTriangles,
   sourceMeshInstances,
   sourceSelectionMasks,
+  objectSourceSelectionMasks,
   sourceRemovedPoints,
   sourceTopologyKey,
   type SourceMeshInstance,
@@ -24,6 +25,8 @@ import {
   objectRegionElements,
   regionElements,
   regionVolumeExclusions,
+  componentColor,
+  validateRegionOwnership,
 } from "../geometry/regionMembership";
 import { pointRegionMaskHas } from "../geometry/pointRegionMask";
 import { pointInsideSpatialVolume } from "../geometry/spatialVolume";
@@ -406,6 +409,7 @@ export const exportGlbScene = async (
         "The original source no longer matches the saved geometry identity.",
       );
     }
+    validateRegionOwnership(scene.objects, scene.regions, geometry);
     const sourceKey = sceneSourceKey(document.source);
     const excluded = sourceSelectionMasks(
       excludedElements(document),
@@ -413,15 +417,18 @@ export const exportGlbScene = async (
       sourceKey,
     );
     sourceExcludedFaces = excluded.faces;
-    const hiddenItems =
+    const hiddenObjects =
       scope === "all"
         ? []
-        : scene.objects
-            .filter(
-              (object) => !objectEffectiveVisibility(object, scene.objects),
-            )
-            .flatMap((object) => objectRegionElements(object, scene.regions));
-    const hidden = sourceSelectionMasks(hiddenItems, geometry, sourceKey);
+        : scene.objects.filter(
+            (object) => !objectEffectiveVisibility(object, scene.objects),
+          );
+    const hidden = objectSourceSelectionMasks(
+      hiddenObjects,
+      scene.regions,
+      geometry,
+      sourceKey,
+    );
     const owners = scene.objects.map((object) => ({
       object,
       masks: sourceSelectionMasks(
@@ -638,7 +645,10 @@ export const exportGlbScene = async (
   }
   for (const group of cadTriangleGroups(cad.scene)) {
     if (!group.triangles.length) continue;
-    const color = parseInt(group.color.replace("#", ""), 16);
+    const color = parseInt(
+      componentColor(group.id, group.color, scene.objects).replace("#", ""),
+      16,
+    );
     // Stored CAD colors are sRGB; glTF material factors are linear.
     const linear = (channel: number): number =>
       channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;

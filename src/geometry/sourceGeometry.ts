@@ -11,15 +11,50 @@ import {
 } from "three";
 import type {
   PointRegionMembership,
-  RegionElementMembership,
+  PointRegionState,
+  SceneObjectState,
 } from "../core/types";
 import {
-  decodePointRegionMask,
   createPointRegionMask,
   pointRegionMaskHas,
   setPointRegionMaskPoint,
 } from "./pointRegionMask";
-import { regionElements, topologyKey } from "./regionMembership";
+import {
+  regionElements,
+  geometryTriangles,
+  objectRegionElements,
+  sourceSelectionMasks,
+  type SourceSelectionMasks,
+} from "./regionMembership";
+export {
+  geometryTriangles,
+  sourceTopologyKey,
+  sourceSelectionMasks,
+  type SourceSelectionMasks,
+} from "./regionMembership";
+
+/** Resolve each owner's faces before combining owners, so partial point selections cannot claim another owner's triangle. */
+export const objectSourceSelectionMasks = (
+  objects: readonly SceneObjectState[],
+  regions: readonly PointRegionState[],
+  geometry: BufferGeometry,
+  sourceKey?: string,
+): SourceSelectionMasks => {
+  const combined = sourceSelectionMasks([], geometry, sourceKey);
+  for (const object of objects) {
+    const masks = sourceSelectionMasks(
+      objectRegionElements(object, regions),
+      geometry,
+      sourceKey,
+    );
+    for (const kind of ["points", "faces"] as const) {
+      for (let i = 0; i < combined[kind].length; i += 1) {
+        combined[kind][i] = combined[kind][i]! | masks[kind][i]!;
+      }
+    }
+  }
+  return combined;
+};
 
 export interface SourceMeshInstance {
   mesh: Mesh | Points;
@@ -87,26 +122,6 @@ export const sourceMeshInstances = (
   return instances;
 };
 
-export function* geometryTriangles(
-  geometry: BufferGeometry,
-): Generator<[number, number, number]> {
-  const index = geometry.index;
-  const count = index?.count ?? geometry.getAttribute("position").count;
-  for (let offset = 0; offset < count; offset += 3) {
-    yield [
-      index?.getX(offset) ?? offset,
-      index?.getX(offset + 1) ?? offset + 1,
-      index?.getX(offset + 2) ?? offset + 2,
-    ];
-  }
-}
-
-export const sourceTopologyKey = (geometry: BufferGeometry): string =>
-  topologyKey(
-    geometry.getAttribute("position").count,
-    geometryTriangles(geometry),
-  );
-
 export const filterMeshFaces = (
   geometry: BufferGeometry,
   keep: (face: number) => boolean,
@@ -153,65 +168,6 @@ export const filterMeshFaces = (
   filtered.boundingSphere = bounds.getBoundingSphere(new Sphere());
   filtered.userData.regionFaceIds = faceIds;
   return filtered;
-};
-
-export interface SourceSelectionMasks {
-  points: Uint8Array;
-  faces: Uint8Array;
-}
-
-/** Point-to-face conversion includes a triangle only when all its vertices are selected. */
-export const sourceSelectionMasks = (
-  items: readonly RegionElementMembership[],
-  geometry: BufferGeometry,
-  sourceKey?: string,
-): SourceSelectionMasks => {
-  const pointCount = geometry.getAttribute("position").count;
-  const faceCount = geometry.index ? geometry.index.count / 3 : 0;
-  const points = createPointRegionMask(pointCount);
-  const faces = createPointRegionMask(faceCount);
-  for (const item of items) {
-    if (item.kind !== "point-mask" && item.kind !== "face-mask") {
-      continue;
-    }
-    if (sourceKey !== undefined && item.sourceKey !== sourceKey) {
-      throw new Error(`Region belongs to ${item.sourceKey}, not ${sourceKey}.`);
-    }
-    if (item.kind === "point-mask") {
-      if (item.pointCloudPointCount !== pointCount) {
-        throw new Error(
-          "Region point count does not match the source geometry.",
-        );
-      }
-      const mask = decodePointRegionMask(item.data, pointCount);
-      for (let i = 0; i < mask.length; i += 1) {
-        points[i] = points[i]! | mask[i]!;
-      }
-    } else {
-      if (
-        item.faceCount !== faceCount ||
-        item.topologyKey !== sourceTopologyKey(geometry)
-      ) {
-        throw new Error(
-          "Region face topology does not match the source geometry.",
-        );
-      }
-      const mask = decodePointRegionMask(item.data, faceCount);
-      for (let i = 0; i < mask.length; i += 1) {
-        faces[i] = faces[i]! | mask[i]!;
-      }
-    }
-  }
-  if (geometry.index) {
-    let faceId = 0;
-    for (const triangle of geometryTriangles(geometry)) {
-      if (triangle.every((id) => pointRegionMaskHas(points, id))) {
-        setPointRegionMaskPoint(faces, faceId, true);
-      }
-      faceId += 1;
-    }
-  }
-  return { points, faces };
 };
 
 /** Keep shared vertices while at least one incident triangle remains eligible. */

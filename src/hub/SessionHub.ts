@@ -1,8 +1,10 @@
 import { readSelectionFile, writeSceneOutput, writeSelectionAsset } from "./sceneSelectionFiles";
 import { exportGlbScene, loadGlbExportSource, type GlbSource } from "../export/glbExport";
+import { loadSceneAssetData } from "../clouds/loadPointCloud";
+import { Mesh, type BufferGeometry } from "three";
 import { scopedCadDocument, type ExportScope } from "../export/exportScope";
 import { cadTriangleGroups } from "../export/sceneTriangles";
-import { meshTopologyKey, regionElements, regionMembershipCounts } from "../geometry/regionMembership";
+import { meshTopologyKey, objectRegionElements, regionElements, regionMembershipCounts } from "../geometry/regionMembership";
 import { meshFaceTriangles } from "../geometry/meshFaceTriangles";
 import { appendChatFileReferences } from "../chatAttachments";
 import { isModelFile, isProjectModelPath, runtimeUploadPolicy, uploadRejection, UploadPolicyError, MAX_PROJECT_FILE_BYTES, MAX_CHAT_ATTACHMENTS, MAX_CHAT_IMAGE_BYTES, FREE_PROJECT_STORAGE_BYTES } from "../uploadPolicy";
@@ -1470,10 +1472,46 @@ export class SessionHub {
     const document = structuredClone(session.document);
     const object = document.scene.objects.find(candidate => candidate.id === objectId);
     if (!object) return;
-    const engine = new CadgroundEngine();
-    engine.restore(document.scene);
-    engine.updateObject(objectId, patch);
-    document.scene.objects = engine.snapshot().objects;
+    const selections = document.scene.objects.flatMap(owner => objectRegionElements(owner, document.scene.regions));
+    let geometry: BufferGeometry | null = null;
+    if (selections.some(item => item.kind === "point-mask") && selections.some(item => item.kind === "face-mask")) {
+      const source = document.source;
+      const cloud = this.sharedClouds.get(source.kind === "builtin" ? this.builtinCloudId(source.id) : source.id);
+      if (!cloud) {
+        throw new Error(`Source geometry for ${sceneKey} is required to validate its point/face ownership.`);
+      }
+      const bytes = new Uint8Array(await readFile(cloud.path));
+      if (/\.glb$/i.test(cloud.name)) {
+        const loaded = await loadGlbExportSource({ bytes, name: cloud.name });
+        geometry = loaded.geometry;
+        for (const instance of loaded.instances) {
+          instance.geometry.dispose();
+        }
+      } else {
+        const loaded = await loadSceneAssetData(bytes.buffer, cloud.name);
+        geometry = loaded.geometry;
+        loaded.sourceMesh?.traverse(object => {
+          if (object instanceof Mesh) {
+            object.geometry.dispose();
+          }
+        });
+      }
+    }
+    // Loading topology yields to newer scene edits or a reconnecting renderer.
+    // Reapply just this patch to that current state instead of publishing the old snapshot.
+    if (this.sceneSessions.get(sceneKey) !== session ||
+      (!this.stopping && !this.managedRenderer && this.activeSceneKey === sceneKey && this.rendererForCommand(command))) {
+      geometry?.dispose();
+      return this.persistExtractionPatch(sceneKey, objectId, patch);
+    }
+    try {
+      const engine = new CadgroundEngine(geometry);
+      engine.restore(document.scene);
+      engine.updateObject(objectId, patch);
+      document.scene.objects = engine.snapshot().objects;
+    } finally {
+      geometry?.dispose();
+    }
     if (this.activeSceneKey === sceneKey) {
       this.commitDocument(document);
     } else {

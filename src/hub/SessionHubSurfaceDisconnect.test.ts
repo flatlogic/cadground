@@ -5,6 +5,10 @@ import { WebSocket } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_PROTOCOL_VERSION, type BrowserSceneDocument } from "../bridge/protocol";
 import { CadgroundEngine } from "../core/CadgroundEngine";
+import { loadSceneAssetData } from "../clouds/loadPointCloud";
+import * as glbExport from "../export/glbExport";
+import { encodePointRegionMask } from "../geometry/pointRegionMask";
+import { maskFromIds, sourceTopologyKey } from "../geometry/regionMembership";
 import type { ObjectSurfaceExtractionInput, ObjectSurfaceExtractionOutput } from "../extraction/objectSurfaceExtraction";
 import { parseSceneExport } from "../persistence/sceneExchange";
 import { SessionHub } from "./SessionHub";
@@ -200,6 +204,70 @@ describe("Free hub-owned image work", () => {
     expect(state.sceneSessions.get("builtin:demo")!.document.scene.objects[0]!.surfaceExtraction)
       .toMatchObject({ status: "ready", pointIds: [101] });
     expect(state.sceneSessions.get("builtin:other")!.document.scene.objects[0]!.surfaceExtraction!.status).toBe("queued");
+  });
+
+  it.each([["ply", false], ["glb", false], ["glb", true]] as const)("validates inactive %s ownership and preserves newer edits (%s) during background updates", async (format, concurrentEdit) => {
+    await setup();
+    await connect();
+    await connect("other");
+    const state = hub as unknown as {
+      sceneSessions: Map<string, { revision: number; document: BrowserSceneDocument }>;
+      sharedClouds: Map<string, { path: string; name: string }>;
+      persistExtractionPatch(sceneKey: string, objectId: string, patch: object): Promise<void>;
+    };
+    let bytes = new TextEncoder().encode("ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 2\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n3 0 1 2\n3 1 3 2\n");
+    if (format === "glb") {
+      const binary = new Uint8Array(72);
+      binary.set(new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]).buffer));
+      binary.set(new Uint8Array(new Uint32Array([0, 1, 2, 1, 3, 2]).buffer), 48);
+      bytes = new Uint8Array(glbExport.packGlb({
+        asset: { version: "2.0" }, buffers: [{ byteLength: 72 }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 48 }, { buffer: 0, byteOffset: 48, byteLength: 24 }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+          { bufferView: 1, componentType: 5125, count: 6, type: "SCALAR" }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+        nodes: [{ mesh: 0 }], scenes: [{ nodes: [0] }], scene: 0,
+      }, binary));
+    }
+    const name = `mixed.${format}`;
+    const path = join(directory, name);
+    await writeFile(path, bytes);
+    const { geometry } = await loadSceneAssetData(bytes.buffer, name);
+    const scene = state.sceneSessions.get("builtin:demo")!.document.scene;
+    const engine = new CadgroundEngine(geometry);
+    engine.restore(scene);
+    const point = engine.addRegion(result.volume, 3, 3, "inspect", undefined, "Points", {
+      kind: "point-mask", sourceKey: "builtin:demo", pointCloudPointCount: 4,
+      encoding: "base64-bitset-lsb0-v1", data: encodePointRegionMask(maskFromIds(4, [0, 1, 2])),
+    });
+    const face = engine.addRegion(result.volume, 0, 0, "inspect", undefined, "Adjacent face", {
+      kind: "selection", items: [{ kind: "face-mask", sourceKey: "builtin:demo", faceCount: 2,
+        topologyKey: sourceTopologyKey(geometry), encoding: "base64-bitset-lsb0-v1", data: encodePointRegionMask(maskFromIds(2, [1])) }],
+    });
+    engine.updateObject("object", { sourceRegionIds: [point.id] });
+    engine.createObject({ ...scene.objects[0]!, id: "face-owner", sourceRegionIds: [face.id] });
+    Object.assign(scene, engine.snapshot());
+    scene.pointCloud.pointCount = 4;
+    state.sharedClouds.set("builtin--demo", { path, name });
+    if (concurrentEdit) {
+      const load = glbExport.loadGlbExportSource;
+      vi.spyOn(glbExport, "loadGlbExportSource").mockImplementationOnce(async (...args) => {
+        const loaded = await load(...args);
+        const latest = structuredClone(state.sceneSessions.get("builtin:demo")!);
+        const edited = new CadgroundEngine(geometry);
+        edited.restore(latest.document.scene);
+        edited.addShape("box");
+        Object.assign(latest.document.scene, edited.snapshot());
+        latest.revision += 1;
+        state.sceneSessions.set("builtin:demo", latest);
+        return loaded;
+      });
+    }
+    await state.persistExtractionPatch("builtin:demo", "object", { notes: "Updated inactive scene" });
+    expect(state.sceneSessions.get("builtin:demo")!.document.scene.objects[0]!.notes).toBe("Updated inactive scene");
+    expect(state.sceneSessions.get("builtin:demo")!.document.scene.shapes).toHaveLength(concurrentEdit ? 1 : 0);
+    expect(state.sceneSessions.get("builtin:other")!.document.scene.objects[0]!.notes).toBeUndefined();
+    geometry.dispose();
   });
 
   it.each(["late success", "AbortError"])("cancels the awaited potential-surface image path with %s after the last tab closes", async completion => {

@@ -392,10 +392,242 @@ try {
   await page.screenshot({
     path: resolve(artifacts, "cad-surface-highlight.png"),
   });
+  const ownership = await page.evaluate(async () => {
+    const { app, viewer, engine } = window.fixture;
+    const { loadSceneAssetData } = await import(
+      "/src/clouds/loadPointCloud.ts"
+    );
+    app.prepareServerScenePointAsset = async () => undefined;
+    const source = {
+      kind: "shared-file",
+      id: "ownership",
+      name: "ownership.ply",
+    };
+    const cloud = await loadSceneAssetData(
+      new TextEncoder().encode(
+        "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 2\nproperty list uchar int vertex_indices\nend_header\n-2 -2 0\n2 -2 0\n-2 2 0\n2 2 0\n3 0 1 2\n3 1 3 2\n",
+      ).buffer,
+      source.name,
+    );
+    app.setLoadedCloud(cloud, source, false);
+    engine.setVisibility({ sourceMesh: true, pointCloud: false, cad: true });
+    const owner = (id, region) => ({
+      id,
+      name: id,
+      class: "fixture",
+      visibility: "clear",
+      evidence: "observed",
+      confidence: 1,
+      representation: "source-topology",
+      surfacePolicy: "not-applicable",
+      validationRule: "Preserve",
+      relationships: [],
+      status: "planned",
+      componentIds: [],
+      sourceRegionIds: [region],
+      color: "#ffffff",
+      visible: true,
+    });
+    const select = (kind, ids) => ({
+      kind,
+      ids,
+      source_key: "shared-file:ownership",
+    });
+    const face = await app.addSelectedRegion(select("faces", [0]), {
+      name: "Face",
+    });
+    const point = await app.addSelectedRegion(select("points", [0, 1, 2]), {
+      name: "Points",
+    });
+    const adjacent = await app.addSelectedRegion(select("faces", [1]), {
+      name: "Adjacent",
+    });
+    app.createSceneObjectFromRegions(owner("face-owner", face.id));
+    app.createSceneObjectFromRegions(owner("adjacent", adjacent.id));
+    const before = JSON.stringify(engine.snapshot());
+    let conflict;
+    try {
+      app.createSceneObjectFromRegions(owner("point-owner", point.id));
+    } catch (error) {
+      conflict = error.message;
+    }
+    const unchanged = JSON.stringify(engine.snapshot()) === before;
+    engine.updateObject("face-owner", { sourceRegionIds: [] });
+    app.createSceneObjectFromRegions(owner("point-owner", point.id));
+    const renderedFaces = () =>
+      viewer.sourceDisplayMeshes.flatMap(
+        (mesh) => mesh.geometry.userData.regionFaceIds,
+      );
+    engine.updateObject("point-owner", { visible: false });
+    const hiddenFaces = renderedFaces();
+    engine.restore(
+      JSON.parse(JSON.stringify(engine.snapshot())),
+      cloud.geometry,
+    );
+    const reloadedFaces = renderedFaces();
+    engine.updateObject("point-owner", { visible: true });
+    const restoredFaces = renderedFaces();
+    // A failed conversion of a volume region must leave the original region untouched.
+    const volumeRegion = await app.addPointRegion(
+      window.fixture.volume,
+      "inspect",
+      undefined,
+      "Volume",
+    );
+    const beforeVolume = JSON.stringify(engine.snapshot());
+    let volumeConflict;
+    try {
+      app.createSceneObjectFromRegions(owner("volume-owner", volumeRegion.id));
+    } catch (error) {
+      volumeConflict = error.message;
+    }
+    return {
+      conflict,
+      unchanged,
+      hiddenFaces,
+      reloadedFaces,
+      restoredFaces,
+      volumeConflict,
+      volumeUnchanged: JSON.stringify(engine.snapshot()) === beforeVolume,
+    };
+  });
+  assert.match(ownership.conflict, /already owned/);
+  assert.equal(ownership.unchanged, true);
+  assert.deepEqual(ownership.hiddenFaces, [1]);
+  assert.deepEqual(ownership.reloadedFaces, [1]);
+  assert.deepEqual(ownership.restoredFaces, [0, 1]);
+  assert.match(ownership.volumeConflict, /already owned/);
+  assert.equal(ownership.volumeUnchanged, true);
+
+  const colourExport = await page.evaluate(async () => {
+    const { app, viewer, engine, volume } = window.fixture;
+    viewer.clearPointCloud();
+    viewer.setSourceMesh(undefined);
+    engine.restore(new engine.constructor().snapshot(), null);
+    app.showModelDocument({
+      source: { kind: "model", id: "colours.glb", name: "colours.glb" },
+      scene: {
+        ...engine.snapshot(),
+        coordinates: { units: "meters", upAxis: "Z", handedness: "right" },
+        pointCloud: {
+          name: "CAD colours",
+          pointCount: 0,
+          centroid: [0, 0, 0],
+          volume,
+        },
+      },
+    });
+    await new Promise(requestAnimationFrame);
+    const box = engine.addShape("box", {
+      position: [-3, 0, 0],
+      parameters: { size: [2, 2, 2] },
+    });
+    const surface = engine.addSurface("plane", { position: [0, 0, 0] });
+    const mesh = engine.addMesh(
+      [
+        [2, -1, 0],
+        [4, -1, 0],
+        [3, 1, 0],
+      ],
+      [[0, 1, 2]],
+      "Mesh",
+    );
+    engine.addShape("box", { position: [0, -3, 0] });
+    for (const [component, color] of [
+      [box, "#ff0000"],
+      [surface, "#00ff00"],
+      [mesh, "#eae6dd"],
+    ]) {
+      app.createSceneObjectFromRegions({
+        id: `owner-${component.id}`,
+        name: component.name,
+        class: "fixture",
+        visibility: "clear",
+        evidence: "observed",
+        confidence: 1,
+        representation: "source-topology",
+        surfacePolicy: "not-applicable",
+        validationRule: "Preserve",
+        relationships: [],
+        status: "planned",
+        componentIds: [component.id],
+        color,
+        visible: true,
+      });
+    }
+    engine.setVisibility({ cad: true, pointCloud: false, sourceMesh: false });
+    const colors = [];
+    viewer.cadGroup.traverse((object) => {
+      if (object.isMesh)
+        colors.push(`#${object.material.color.getHexString()}`);
+    });
+    viewer.mainCamera.up.set(0, 1, 0);
+    viewer.mainCamera.position.set(0, 0, 12);
+    viewer.controls.target.set(0, 0, 0);
+    viewer.mainCamera.lookAt(0, 0, 0);
+    viewer.controls.update();
+    const { exportGlbScene } = await import("/src/export/glbExport.ts");
+    const result = await exportGlbScene(
+      app.getBrowserSceneDocument(),
+      "visible",
+    );
+    window.colourExport = result;
+    return { colors: colors.sort(), triangles: result.counts.cadTriangles };
+  });
+  assert.deepEqual(
+    colourExport.colors,
+    ["#eae6dd", "#ff0000", "#00ff00", "#ff8c32"].sort(),
+  );
+  await page.screenshot({ path: resolve(artifacts, "cad-object-colours.png") });
+  const colourReopen = await page.evaluate(async () => {
+    const { app, viewer, engine } = window.fixture;
+    const { loadSceneAssetData } = await import(
+      "/src/clouds/loadPointCloud.ts"
+    );
+    const cloud = await loadSceneAssetData(
+      window.colourExport.bytes.buffer,
+      "colours.glb",
+    );
+    const colors = [];
+    cloud.sourceMesh.traverse((object) => {
+      if (object.isMesh)
+        colors.push(`#${object.material.color.getHexString()}`);
+    });
+    app.setLoadedCloud(
+      cloud,
+      { kind: "shared-file", id: "reopened-colours", name: cloud.name },
+      false,
+    );
+    engine.setVisibility({ sourceMesh: true, pointCloud: false, cad: false });
+    await new Promise(requestAnimationFrame);
+    viewer.mainCamera.up.set(0, 1, 0);
+    viewer.mainCamera.position.set(0, 0, 12);
+    viewer.controls.target.set(0, 0, 0);
+    viewer.mainCamera.lookAt(0, 0, 0);
+    viewer.controls.update();
+    return { colors: colors.sort(), triangles: cloud.geometry.index.count / 3 };
+  });
+  assert.deepEqual(colourReopen.colors, colourExport.colors);
+  assert.equal(colourReopen.triangles, colourExport.triangles);
+  await page.screenshot({
+    path: resolve(artifacts, "reopened-object-colours.png"),
+  });
   assert.deepEqual(errors, []);
   await writeFile(
     resolve(artifacts, "results.json"),
-    JSON.stringify({ marked, components, analytic, errors }, null, 2),
+    JSON.stringify(
+      {
+        marked,
+        components,
+        analytic,
+        ownership,
+        colourExport,
+        colourReopen,
+        errors,
+      },
+      null,
+      2,
+    ),
   );
   console.log(
     JSON.stringify({
@@ -415,6 +647,10 @@ try {
         "mixed selection",
         "CAD surfaces and shapes",
         "surface holes",
+        "atomic point/face ownership",
+        "source hide/show after reload",
+        "atomic volume assignment",
+        "object colours before and after GLB reopen",
       ],
       artifacts,
     }),

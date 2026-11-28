@@ -2,8 +2,8 @@ import { meshFaceTriangles } from "../geometry/meshFaceTriangles";
 import { createRegionIdMesh, renderRegionIds } from "./regionIdPass";
 import { DoubleSide, GreaterDepth, LessEqualDepth, ShaderMaterial } from "three";
 import type { PointRegionMembership, RegionElementMembership, RegionSelection, ExactRegionSelection } from "../core/types";
-import { regionElements, regionMembershipCounts, mergeRegionElements, regionMaskCount, regionElementKey, maskFromIds, meshTopologyKey, objectRegionElements, objectEffectiveVisibility, componentVisible, regionVolumeExclusions, validateRegionMembership } from "../geometry/regionMembership";
-import { sourceMeshInstances, geometryTriangles, sourceTopologyKey, sourceSelectionMasks, sourceRemovedPoints, sourceRegionPoints, filterMeshFaces } from "../geometry/sourceGeometry";
+import { regionElements, regionMembershipCounts, mergeRegionElements, regionMaskCount, regionElementKey, maskFromIds, meshTopologyKey, objectRegionElements, objectEffectiveVisibility, componentVisible, componentColor, regionVolumeExclusions, validateRegionMembership } from "../geometry/regionMembership";
+import { sourceMeshInstances, geometryTriangles, sourceTopologyKey, sourceSelectionMasks, objectSourceSelectionMasks, sourceRemovedPoints, sourceRegionPoints, filterMeshFaces } from "../geometry/sourceGeometry";
 import { createPointRegionMask, encodePointRegionMask, POINT_REGION_MASK_ENCODING, pointRegionMaskHas, pointIdsFromRegionMask, setPointRegionMaskPoint } from "../geometry/pointRegionMask";
 import { regionHitKey, meshRegionHit, projectRegionTriangle, polygonIntersectsBrush, type RegionHit, type RegionBrushTargets, type RegionPickMesh } from "./regionPicking";
 import { MathUtils } from "three";
@@ -1151,10 +1151,9 @@ export class CadgroundViewer {
     this.sourceVisibilityKey = key;
     this.regionIdBuffer = undefined;
     this.viewportPointIdBuffer = undefined;
-    const hidden = snapshot.objects.filter(object => !objectEffectiveVisibility(object, snapshot.objects))
-      .flatMap(object => objectRegionElements(object, snapshot.regions));
+    const hidden = snapshot.objects.filter(object => !objectEffectiveVisibility(object, snapshot.objects));
     const geometry = this.sourceAnalysisGeometry;
-    const masks = geometry ? sourceSelectionMasks(hidden, geometry) : undefined;
+    const masks = geometry ? objectSourceSelectionMasks(hidden, snapshot.regions, geometry) : undefined;
     this.hiddenSourcePoints = geometry && masks ? sourceRemovedPoints(geometry, masks) : undefined;
     if (this.pointCloud && geometry && this.hiddenSourcePoints) {
       const visible: number[] = [];
@@ -1618,15 +1617,7 @@ export class CadgroundViewer {
       const ids = this.querySourcePointIds({ volume: region.volume, applyExclusions: false });
       membership = this.resolveRegionSelection({ kind: "points", source_key: sourceKey, ids }, sourceKey);
     }
-    const items = structuredClone(regionElements(membership));
-    if (geometry?.index && items.some(item => item.kind === "point-mask")) {
-      const faces = sourceSelectionMasks(items, geometry, sourceKey).faces;
-      if (countPointRegionMaskPoints(faces) > 0) {
-        items.push({ kind: "face-mask", sourceKey, topologyKey: sourceTopologyKey(geometry), faceCount: geometry.index.count / 3,
-          encoding: POINT_REGION_MASK_ENCODING, data: encodePointRegionMask(faces) });
-      }
-    }
-    const result: PointRegionMembership = { kind: "selection", items: mergeRegionElements(items) };
+    const result = structuredClone(membership);
     this.summarizeRegionMembership(result);
     return result;
   }
@@ -1651,7 +1642,7 @@ export class CadgroundViewer {
       if (!geometry) {
         throw new Error("Unassigned selection requires a resident source mesh or point cloud.");
       }
-      const owned = sourceSelectionMasks(this.latestSnapshot.objects.flatMap(object => objectRegionElements(object, this.latestSnapshot.regions)), geometry, sourceKey);
+      const owned = objectSourceSelectionMasks(this.latestSnapshot.objects, this.latestSnapshot.regions, geometry, sourceKey);
       const count = geometry.index ? geometry.index.count / 3 : geometry.getAttribute("position").count;
       const mask = geometry.index ? owned.faces : owned.points;
       const ids: number[] = [];
@@ -4346,17 +4337,7 @@ export class CadgroundViewer {
   }
 
   private objectColor(id: string, color: string): string {
-    let object = this.owningObject(id);
-    let override = color;
-    while (object) {
-      override = object.color;
-      object = object.parentObjectId
-        ? this.latestSnapshot.objects.find(
-            ({ id }) => id === object!.parentObjectId,
-          )
-        : undefined;
-    }
-    return override;
+    return componentColor(id, color, this.latestSnapshot.objects);
   }
 
   private objectIsSelected(id: string): boolean {

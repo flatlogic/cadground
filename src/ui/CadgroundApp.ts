@@ -4859,7 +4859,7 @@ export class CadgroundApp {
       this.sceneSource = structuredClone(source);
       this.renderSceneSourceSelect();
       this.updateSceneUrl(source);
-      this.engine.restore(restoredSnapshot);
+      this.engine.restore(restoredSnapshot, null);
       if (
         sourceMeshCloud?.sourceMesh &&
         sourceChanged &&
@@ -5168,7 +5168,7 @@ export class CadgroundApp {
       if (updateUrl) {
         this.updateSceneUrl(source);
       }
-      this.engine.restore(snapshotToRestore);
+      this.engine.restore(snapshotToRestore, geometry);
       this.engine.setVisibility({ sourceMesh: false });
       this.rememberActiveScene();
       requestAnimationFrame(() => this.viewer.fitScene());
@@ -5194,7 +5194,7 @@ export class CadgroundApp {
       this.viewer.setSourceMesh();
       this.pointCloud = structuredClone(document.scene.pointCloud);
       this.sceneSource = structuredClone(document.source);
-      this.engine.restore(document.scene);
+      this.engine.restore(document.scene, null);
       this.setText("#cloud-name", this.pointCloud.name);
       this.setText("#point-count", "3D model · no scan loaded");
       this.element("#point-count").removeAttribute("title");
@@ -5265,7 +5265,7 @@ export class CadgroundApp {
       this.sceneSource = structuredClone(source);
       this.renderSceneSourceSelect();
       this.updateSceneUrl(source);
-      this.engine.restore(snapshotToRestore);
+      this.engine.restore(snapshotToRestore, cloud.geometry);
       if (cloud.sourceMesh && sourceChanged && !sceneSnapshot && !storedSnapshot) {
         this.engine.setVisibility({
           sourceMesh: true,
@@ -6046,25 +6046,27 @@ export class CadgroundApp {
     return `${count.points.toLocaleString()} points · ${count.faces.toLocaleString()} faces · ${count.components} CAD components`;
   }
 
-  private prepareRegionBindings(ids: string[]): void {
+  private prepareRegionBindings(ids: string[]): Map<string, PointRegionMembership> {
+    const memberships = new Map<string, PointRegionMembership>();
     for (const id of ids) {
       const region = this.engine.snapshot().regions.find(region => region.id === id);
       if (!region) throw new Error(`Unknown region ${id}.`);
       const membership = this.viewer.regionOwnershipMembership(region, this.sceneKey(this.sceneSource));
       if (JSON.stringify(membership) !== JSON.stringify(region.membership)) {
-        this.engine.updateRegion(id, { membership });
+        memberships.set(id, membership);
       }
     }
+    return memberships;
   }
 
   createSceneObjectFromRegions(object: SceneObjectState): SceneObjectState {
-    this.prepareRegionBindings(object.sourceRegionIds ?? []);
-    return this.engine.createObject(object);
+    const memberships = this.prepareRegionBindings(object.sourceRegionIds ?? []);
+    return this.engine.createObject(object, memberships);
   }
 
   bindObjectRegions(id: string, ids: string[], patch: Partial<Omit<SceneObjectState, "id">> = {}): SceneObjectState {
-    this.prepareRegionBindings(ids);
-    return this.engine.updateObject(id, { ...patch, sourceRegionIds: ids });
+    const memberships = this.prepareRegionBindings(ids);
+    return this.engine.updateObject(id, { ...patch, sourceRegionIds: ids }, memberships);
   }
 
   async addSelectedRegion(selection: RegionSelection, options: { name?: string; mode?: PointRegionMode; reason?: string }): Promise<PointRegionState> {

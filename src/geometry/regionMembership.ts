@@ -1,3 +1,4 @@
+import type { BufferGeometry } from "three";
 import type {
   CadgroundSnapshot,
   MeshState,
@@ -195,6 +196,85 @@ export const topologyKey = (
   return `${vertexCount}:${faceCount}:${first.toString(16)}${second.toString(16)}`;
 };
 
+export function* geometryTriangles(
+  geometry: BufferGeometry,
+): Generator<[number, number, number]> {
+  const index = geometry.index;
+  const count = index?.count ?? geometry.getAttribute("position").count;
+  for (let offset = 0; offset < count; offset += 3) {
+    yield [
+      index?.getX(offset) ?? offset,
+      index?.getX(offset + 1) ?? offset + 1,
+      index?.getX(offset + 2) ?? offset + 2,
+    ];
+  }
+}
+
+export const sourceTopologyKey = (geometry: BufferGeometry): string =>
+  topologyKey(
+    geometry.getAttribute("position").count,
+    geometryTriangles(geometry),
+  );
+
+export interface SourceSelectionMasks {
+  points: Uint8Array;
+  faces: Uint8Array;
+}
+
+/** Point-to-face conversion includes a triangle only when all its vertices are selected. */
+export const sourceSelectionMasks = (
+  items: readonly RegionElementMembership[],
+  geometry: BufferGeometry,
+  sourceKey?: string,
+): SourceSelectionMasks => {
+  const pointCount = geometry.getAttribute("position").count;
+  const faceCount = geometry.index ? geometry.index.count / 3 : 0;
+  const points = createPointRegionMask(pointCount);
+  const faces = createPointRegionMask(faceCount);
+  for (const item of items) {
+    if (item.kind !== "point-mask" && item.kind !== "face-mask") {
+      continue;
+    }
+    if (sourceKey !== undefined && item.sourceKey !== sourceKey) {
+      throw new Error(`Region belongs to ${item.sourceKey}, not ${sourceKey}.`);
+    }
+    if (item.kind === "point-mask") {
+      if (item.pointCloudPointCount !== pointCount) {
+        throw new Error(
+          "Region point count does not match the source geometry.",
+        );
+      }
+      const mask = decodePointRegionMask(item.data, pointCount);
+      for (let i = 0; i < mask.length; i += 1) {
+        points[i] = points[i]! | mask[i]!;
+      }
+    } else {
+      if (
+        item.faceCount !== faceCount ||
+        item.topologyKey !== sourceTopologyKey(geometry)
+      ) {
+        throw new Error(
+          "Region face topology does not match the source geometry.",
+        );
+      }
+      const mask = decodePointRegionMask(item.data, faceCount);
+      for (let i = 0; i < mask.length; i += 1) {
+        faces[i] = faces[i]! | mask[i]!;
+      }
+    }
+  }
+  if (geometry.index && items.some((item) => item.kind === "point-mask")) {
+    let faceId = 0;
+    for (const triangle of geometryTriangles(geometry)) {
+      if (triangle.every((id) => pointRegionMaskHas(points, id))) {
+        setPointRegionMaskPoint(faces, faceId, true);
+      }
+      faceId += 1;
+    }
+  }
+  return { points, faces };
+};
+
 export const meshTopologyKey = (
   mesh: Pick<MeshState, "vertices" | "faces">,
 ): string => topologyKey(mesh.vertices.length, mesh.faces);
@@ -242,12 +322,55 @@ export const objectRegionElements = (
 export const validateRegionOwnership = (
   objects: readonly SceneObjectState[],
   regions: readonly PointRegionState[],
+  sourceGeometry: BufferGeometry | null = null,
 ): void => {
   const masks = new Map<string, Array<{ owner: string; mask: Uint8Array }>>();
   const componentOwners = new Map<string, string>();
   const meshFaceOwners = new Map<string, Set<string>>();
+  const sourceOwners = new Map<
+    string,
+    Array<{ owner: string; kind: "point-mask" | "face-mask" }>
+  >();
   for (const object of objects) {
-    const items = objectRegionElements(object, regions);
+    let items = objectRegionElements(object, regions);
+    if (sourceGeometry) {
+      const sourceKeys = new Set(
+        items.flatMap((item) =>
+          item.kind === "point-mask" || item.kind === "face-mask"
+            ? [item.sourceKey]
+            : [],
+        ),
+      );
+      for (const sourceKey of sourceKeys) {
+        const sourceItems = items.filter(
+          (item) =>
+            (item.kind === "point-mask" || item.kind === "face-mask") &&
+            item.sourceKey === sourceKey,
+        );
+        const resolved = sourceSelectionMasks(
+          sourceItems,
+          sourceGeometry,
+          sourceKey,
+        );
+        if (
+          sourceItems.some((item) => item.kind === "point-mask") &&
+          sourceGeometry.index &&
+          countPointRegionMaskPoints(resolved.faces) > 0
+        ) {
+          items = mergeRegionElements([
+            ...items,
+            {
+              kind: "face-mask",
+              sourceKey,
+              topologyKey: sourceTopologyKey(sourceGeometry),
+              faceCount: sourceGeometry.index.count / 3,
+              encoding: POINT_REGION_MASK_ENCODING,
+              data: encodePointRegionMask(resolved.faces),
+            },
+          ]);
+        }
+      }
+    }
     const componentIds = new Set([
       ...object.componentIds,
       ...items.flatMap((item) => (item.kind === "components" ? item.ids : [])),
@@ -264,6 +387,22 @@ export const validateRegionOwnership = (
     for (const item of items) {
       if (item.kind === "components") {
         continue;
+      }
+      if (
+        !sourceGeometry &&
+        (item.kind === "point-mask" || item.kind === "face-mask")
+      ) {
+        const owners = sourceOwners.get(item.sourceKey) ?? [];
+        const other = owners.find(
+          (entry) => entry.owner !== object.id && entry.kind !== item.kind,
+        );
+        if (other) {
+          throw new Error(
+            `Cannot validate point/face ownership between ${object.id} and ${other.owner} without the source topology for ${item.sourceKey}. Load its full geometry before assigning or restoring these regions.`,
+          );
+        }
+        owners.push({ owner: object.id, kind: item.kind });
+        sourceOwners.set(item.sourceKey, owners);
       }
       const key = regionElementKey(item);
       const mask = decodePointRegionMask(item.data, regionMaskCount(item));
@@ -300,6 +439,23 @@ export const validateRegionOwnership = (
       );
     }
   }
+};
+
+/** Match the viewport: the outermost owning ancestor supplies the CAD colour. */
+export const componentColor = (
+  id: string,
+  fallback: string,
+  objects: readonly SceneObjectState[],
+): string => {
+  let object = objects.find((object) => object.componentIds.includes(id));
+  let color = fallback;
+  while (object) {
+    color = object.color;
+    object = object.parentObjectId
+      ? objects.find((candidate) => candidate.id === object!.parentObjectId)
+      : undefined;
+  }
+  return color;
 };
 
 export const componentVisible = (
