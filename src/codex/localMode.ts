@@ -69,11 +69,14 @@ export function codexInvocation(args: string[], env: NodeJS.ProcessEnv, sceneToo
     return { command: env.CADGROUND_CODEX_COMMAND, args: [...args, ...config] };
   }
   // Spawn the executable directly so cancellation also reaches Codex on Windows.
-  const require = createRequire(import.meta.url);
+  return { command: codexExecutable(), args: [...args, ...config] };
+}
+
+export function codexExecutable(packageRoot = root): string {
+  const require = createRequire(resolve(packageRoot, "package.json"));
   const codexRequire = createRequire(require.resolve("@openai/codex/package.json"));
-  const packageRoot = dirname(codexRequire.resolve(`@openai/codex-${process.platform}-${process.arch}/package.json`));
+  const nativeRoot = dirname(codexRequire.resolve(`@openai/codex-${process.platform}-${process.arch}/package.json`));
   const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
   const targets: Record<string, string> = { win32: "pc-windows-msvc", linux: "unknown-linux-musl", darwin: "apple-darwin" };
-  const command = resolve(packageRoot, "vendor", `${arch}-${targets[process.platform]}`, "bin", process.platform === "win32" ? "codex.exe" : "codex");
-  return { command, args: [...args, ...config] };
+  return resolve(nativeRoot, "vendor", `${arch}-${targets[process.platform]}`, "bin", process.platform === "win32" ? "codex.exe" : "codex");
 }
