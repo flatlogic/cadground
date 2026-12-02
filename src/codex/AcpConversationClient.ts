@@ -259,7 +259,14 @@ export class AcpConversationClient {
         this.instructions.set(params.threadId, params.developerInstructions);
         result = { thread: this.thread(params.threadId).thread };
         break;
-      case "thread/inject_items": this.thread(params.threadId); result = {}; break;
+      case "thread/inject_items": {
+        this.thread(params.threadId);
+        const items = (value as { items: Array<{ role: string; content: Array<{ text?: string }> }> }).items;
+        const text = items.filter(item => item.role === "developer").flatMap(item => item.content.map(part => part.text ?? "")).join("\n");
+        if (text) this.instructions.set(params.threadId, text);
+        result = {};
+        break;
+      }
       case "thread/archive":
         if (this.active.has(params.threadId)) throw new Error("Stop this task before archiving its conversation.");
         this.thread(params.threadId).archived = true;

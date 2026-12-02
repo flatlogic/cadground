@@ -62,6 +62,7 @@ import {
   type ReconstructionWorkerResult,
 } from "../reconstruction/runPointCloudReconstruction";
 import { DEFAULT_WORKSPACE_ID, normalizeWorkspaceId } from "../workspaces";
+import { chatQuestionInput } from "../codex/ChatQuestions";
 import {
   decodePointRegionMask,
   pointIdsFromRegionMask,
@@ -432,6 +433,16 @@ const safely = async (
     return errorResult(error);
   }
 };
+
+if (!externalMcp) {
+  mcp.registerTool("ask_question", {
+    description: "Ask the user a clarification in CADground's chat as a persistent, non-blocking question card. Returns immediately without an answer so you can continue independent work. The user's reply will arrive in the same conversation. Use the exact conversation_id supplied in the chat instructions. Do not invent an answer or use this for permission approvals.",
+    inputSchema: { conversation_id: z.string().min(1).max(200), ...chatQuestionInput.shape },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, input => safely(async () => jsonResult(await bridge.call({ type: "chat.askQuestion", args: {
+    conversationId: input.conversation_id, question: input.question, options: input.options,
+  } }))));
+}
 
 let traceWriteQueue = Promise.resolve();
 

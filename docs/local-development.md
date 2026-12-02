@@ -34,6 +34,14 @@ Kimi Code, OpenCode and Hermes Agent are optional installations. Install the CLI
 
 The optional file supports provider-specific `command`, `model`, `effort` and `env` fields. All four ACP integrations (Claude, Kimi, OpenCode and Hermes) accept `args`; Claude defaults to `claude-agent-acp` with no arguments. Restart CADground after editing this file. A desktop launcher may require an absolute executable path. Use the selected harness's own credentials or local inference configuration. Capabilities such as vision and tool calling depend on the harness and model. Chat reports launch or model errors when you use it.
 
+### Answering an agent's questions
+
+Clarifications appear as **Question for you** cards above the message box. Choose an option or type your own answer, then select **Send answer**. **Skip** leaves the choice unresolved. Questions and submitted answers are saved with the conversation; unfinished answer drafts survive a browser refresh.
+
+The agent can continue independent work while a question is open. Codex receives answers during its current task. Claude Code, Kimi Code, OpenCode and Hermes Agent deliver answers as the next message in the same native session after the current task finishes. If the task has already ended, sending an answer starts its continuation. A failed delivery stays visible and can be retried.
+
+For example: “Ask me whether to use metric, imperial, or both for a survey report. While I decide, outline three report sections.” The agent should use CADground's `ask_question` tool. Tool permission approvals retain their existing behavior.
+
 ## Working on the code
 
 ### Custom examples

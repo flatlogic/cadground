@@ -47,9 +47,10 @@ lines.on("line", (line) => {
     });
     return;
   }
-  if (message.method === "turn/interrupt") {
+  if (message.method === "turn/interrupt" || message.method === "thread/inject_items") {
     send({ id: message.id, result: {} });
   }
+  if (message.method === "turn/steer") send({ id: message.id, result: { turnId: message.params.expectedTurnId } });
 });
 `;
 
@@ -132,6 +133,29 @@ describe("SessionHub Codex screenshots", () => {
     vi.stubEnv("CADGROUND_LOCAL_MODE", "");
     const response = await fetch(`${hub!.origin}/codex/models?scene=demo&provider=${provider}`);
     expect(await response.json()).toMatchObject({ ok: false, error: expect.stringContaining("local mode") });
+  });
+
+  it("creates a non-blocking question through the MCP command route, answers it once, and restores it in history", async () => {
+    const started = await fetch(`${hub!.origin}/codex/threads?scene=demo`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "Inspect" }) });
+    expect(started.status).toBe(201);
+    const ask = () => fetch(`${hub!.origin}/command?scene=demo`, { method: "POST",
+      headers: { "Content-Type": "application/json", "X-CADground-Protocol-Version": String(BROWSER_PROTOCOL_VERSION) },
+      body: JSON.stringify({ type: "chat.askQuestion", args: { conversationId: "codex:thread-1", question: "Which units?", options: ["Metric", "Imperial"] } }) });
+    const asked = await (await ask()).json();
+    expect(asked).toMatchObject({ ok: true, result: { status: "pending" } });
+    expect(await (await ask()).json()).toMatchObject({ result: { questionId: asked.result.questionId } });
+    const respond = () => fetch(`${hub!.origin}/codex/requests/${asked.result.questionId}/respond?scene=demo`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ result: { answer: "Metric" } }),
+    });
+    for (const response of await Promise.all([respond(), respond()])) {
+      expect(await response.json()).toMatchObject({ ok: true, needsTurn: false, question: { answer: "Metric", delivery: "delivered" } });
+    }
+    const restored = await (await fetch(`${hub!.origin}/codex/threads/thread-1?scene=demo`)).json();
+    expect(restored.thread.questions).toMatchObject([{ id: asked.result.questionId, answer: "Metric", delivery: "delivered" }]);
+    const wrongThread = await fetch(`${hub!.origin}/codex/threads/other-thread/turns?scene=demo`, { method: "POST",
+      body: JSON.stringify({ questionId: asked.result.questionId }) });
+    expect(wrongThread.status).toBe(400);
   });
 
   it("rejects unsupported hosted models and custom thinking effort", async () => {

@@ -344,6 +344,7 @@ export interface ReconstructionRunState {
 
 export type BrowserCommand =
   | CadgroundCommand
+  | { type: "chat.askQuestion"; args: { conversationId: string; question: string; options?: string[] } }
   | { type: "scene.export"; args: { format: "glb" | "step" | "stl"; scope?: "visible" | "all"; projectFilePath?: string } }
   | {
       type: "model.import";

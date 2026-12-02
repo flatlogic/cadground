@@ -15,6 +15,7 @@ class ElementStub {
   append = vi.fn();
   addEventListener = vi.fn();
   querySelectorAll = vi.fn(() => []);
+  contains = vi.fn(() => false);
   classList = { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() };
 }
 

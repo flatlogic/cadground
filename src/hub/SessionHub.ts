@@ -1118,6 +1118,11 @@ export class SessionHub {
   }
 
   private async executeCommand(command: BrowserCommand, timeoutMs: number): Promise<unknown> {
+    if (command.type === "chat.askQuestion") {
+      const binding = /^(codex|claude|kimi|opencode|hermes):([^:]+)$/.exec(command.args.conversationId);
+      if (!binding || !binding[1] || !isChatProvider(binding[1])) throw new Error("Use the exact conversation_id provided in this chat's instructions.");
+      return this.codexConversationService(binding[1]).askQuestion(binding[2]!, command.args);
+    }
     if (command.type === "scene.get") {
       if (!this.session) {
         throw new Error(
@@ -5519,7 +5524,17 @@ export class SessionHub {
         model?: unknown;
         modelMode?: unknown;
         effort?: unknown;
+        questionId?: unknown;
       }>(request, {});
+      const answeredQuestion = body.questionId === undefined ? undefined :
+        typeof body.questionId === "string" ? codexConversations.questions.get(body.questionId) : undefined;
+      if (body.questionId !== undefined && (!answeredQuestion || answeredQuestion.threadId !== threadId || answeredQuestion.answer === undefined)) {
+        throw new WorkspaceFileError(400, "A saved answer in this conversation is required.");
+      }
+      if (answeredQuestion?.delivery === "delivered") {
+        this.sendJson(response, 200, { ok: true, question: answeredQuestion });
+        return true;
+      }
       const settings: ChatSettings = {};
       if (body.modelMode !== undefined) {
         if (process.env.CADGROUND_LOCAL_MODE !== "1" && body.modelMode === "custom") {
@@ -5539,14 +5554,14 @@ export class SessionHub {
         settings[key] = body[key].trim();
       }
       if (settings.modelMode === "custom" && !settings.model) throw new WorkspaceFileError(400, "Enter a custom model ID.");
-      const requestId = request.headers["idempotency-key"] ?? randomUUID();
+      const requestId = answeredQuestion?.id ?? request.headers["idempotency-key"] ?? randomUUID();
       if (typeof requestId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(requestId)) {
         throw new WorkspaceFileError(400, "Invalid chat request ID.");
       }
       const filePaths = await this.normalizeCodexChatFilePaths(body.filePaths);
       const imagePaths = await this.normalizeCodexChatImagePaths(body.imagePaths);
       const message = appendChatFileReferences(
-        threadId && !filePaths.length && !imagePaths.length
+        answeredQuestion ? codexConversations.questions.message(answeredQuestion.id, threadId!) : threadId && !filePaths.length && !imagePaths.length
           ? this.normalizeCodexChatMessage(body.message, true)
           : this.normalizeCodexChatMessage(body.message, false), filePaths,
       ) || undefined;
@@ -5577,8 +5592,12 @@ export class SessionHub {
           } finally {
             this.preparingManagedWork--;
           }
-        }, settings);
-      this.sendJson(response, threadId ? 202 : 201, { ok: true, ...reply });
+        }, settings).catch(error => {
+          if (answeredQuestion) codexConversations.questionFailed(answeredQuestion.id, error);
+          throw error;
+        });
+      const question = answeredQuestion && codexConversations.questionDelivered(answeredQuestion.id);
+      this.sendJson(response, threadId ? 202 : 201, { ok: true, ...reply, ...(question ? { question } : {}) });
       return true;
     }
     if (threadId) {
@@ -5613,6 +5632,15 @@ export class SessionHub {
       const body = await this.readJson<{ result?: unknown }>(request, {});
       if (!("result" in body)) {
         throw new Error("A Codex request response is required.");
+      }
+      const questionId = decodeURIComponent(requestMatch[1]);
+      if (codexConversations.questions.get(questionId)) {
+        assertFreeBrowser();
+        if (this.managedRenderer && codexConversations.hasActiveTurns) this.taskAccess!.assertActive();
+        const answer = (body.result as { answer?: unknown } | null)?.answer;
+        const result = await codexConversations.answerQuestion(questionId, answer);
+        this.sendJson(response, 200, { ok: true, ...result });
+        return true;
       }
       await codexConversations.respondToRequest(
         decodeURIComponent(requestMatch[1]) as CodexRequestId,

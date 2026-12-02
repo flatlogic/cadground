@@ -169,6 +169,25 @@ describe("chat connection recovery", () => {
     expect(query("#codex-chat-messages").textContent).toContain("Keep my request");
   });
 
+  it("keeps both the original request and a clarification answer in one running turn", () => {
+    const request = { type: "userMessage", id: "live-request", content: [{ type: "text", text: "Prepare a survey report" }] };
+    const answer = { type: "userMessage", id: "live-answer", content: [{ type: "text", text: "My answer is Metric" }] };
+    access.renderThread(thread([{ ...turn("inProgress"), items: [request] }]));
+    FakeEventSource.instances[0]!.notify("item/completed", { item: answer });
+    expect(document.querySelectorAll(".codex-chat-message.is-user")).toHaveLength(2);
+    // A snapshot taken before the answer must not discard the newer input.
+    access.renderThread(thread([{ ...turn("inProgress"), items: [request] }]));
+    expect(document.querySelectorAll(".codex-chat-message.is-user")).toHaveLength(2);
+    access.renderThread(thread([{ ...turn("completed"), items: [
+      { ...request, id: "saved-request" }, { ...answer, id: "saved-answer" },
+    ] }]));
+    FakeEventSource.instances[0]!.notify("item/completed", { item: answer });
+    const messages = [...document.querySelectorAll(".codex-chat-message.is-user")];
+    expect(messages).toHaveLength(2);
+    expect(messages[0]!.textContent).toContain("Prepare a survey report");
+    expect(messages[1]!.textContent).toContain("My answer is Metric");
+  });
+
   it("shows one assistant progress message when Stop reloads it under a saved item ID", async () => {
     access.renderNewThread();
     access.activeThreadId = "thread-1";

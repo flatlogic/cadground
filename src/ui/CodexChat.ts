@@ -22,6 +22,8 @@ import type {
   PointCloudUploadResult,
 } from "./CadgroundApp";
 import { renderMarkdown } from "./markdown";
+import { chatQuestionCard } from "./ChatQuestionCard";
+import type { ChatQuestion } from "../codex/ChatQuestions";
 import "./voice-recording.scss";
 import "./chat-details.scss";
 import "./chat-image-preview.scss";
@@ -134,6 +136,7 @@ export class CodexChat {
   private readonly turnElements = new Map<string, HTMLElement>();
   private readonly openDetails = new Set<string>();
   private readonly pendingRequests = new Map<string, CodexStreamEvent>();
+  private readonly questions = new Map<string, ChatQuestion>();
   private threads: CodexThread[] = [];
   private restoreRecentThread = false;
   private activeThreadId?: string;
@@ -361,6 +364,7 @@ export class CodexChat {
       this.threadListLoadId++;
       this.threads = [];
       this.pendingRequests.clear();
+      this.questions.clear();
       this.renderNewThread(true);
       this.setConnection("Connecting…");
       this.connectEvents();
@@ -584,6 +588,11 @@ export class CodexChat {
     }
 
     const threadId = this.eventThreadId(event.params);
+    if (event.method === "cadground/question") {
+      this.updateQuestion(event.params.question as ChatQuestion);
+      this.renderRequests();
+      return;
+    }
     if (event.method === "cadground/modelSelected" && threadId && typeof event.params.model === "string") {
       const previous = this.modelSelections.get(threadId);
       this.modelSelections.set(threadId, { model: event.params.model,
@@ -818,6 +827,7 @@ export class CodexChat {
   }
 
   private renderThread(thread: CodexThread, requestedAtRevision = this.streamRevision): void {
+    for (const question of thread.questions ?? []) this.updateQuestion(question);
     const preserveLiveItems = this.renderedThreadId === thread.id;
     const messages = this.element("#codex-chat-messages");
     const follow = !preserveLiveItems || this.isAtBottom();
@@ -892,7 +902,8 @@ export class CodexChat {
       }
       // Codex can assign a new item ID when it saves the same user input.
       if (element.classList.contains("is-user") &&
-          this.turnElements.get(element.dataset.codexTurnId!)?.querySelector(".codex-chat-message.is-user")) {
+          [...this.turnElements.get(element.dataset.codexTurnId!)?.querySelectorAll<HTMLElement>(".codex-chat-message.is-user") ?? []]
+            .some(saved => saved.dataset.codexUserInput === element.dataset.codexUserInput)) {
         continue;
       }
       if (element.classList.contains("is-assistant") &&
@@ -1491,7 +1502,8 @@ export class CodexChat {
       ["commandExecution", "mcpToolCall", "fileChange"].includes(item.type));
     const existing = (id ? this.itemElements.get(id) : undefined) ??
       (item.type === "userMessage" && turnId
-        ? this.turnElements.get(turnId)?.querySelector<HTMLElement>(".codex-chat-message.is-user")
+        ? [...this.turnElements.get(turnId)?.querySelectorAll<HTMLElement>(".codex-chat-message.is-user") ?? []]
+          .find(previous => previous.dataset.codexUserInput === replacement.dataset.codexUserInput)
         : undefined);
     const previousId = existing?.dataset.codexItemId;
     if (previousId && previousId !== id) {
@@ -1800,6 +1812,9 @@ export class CodexChat {
   ): HTMLElement {
     const article = document.createElement("article");
     article.className = `codex-chat-message is-${role}`;
+    if (role === "user") {
+      article.dataset.codexUserInput = JSON.stringify([text, images.map(image => image.path)]);
+    }
     if (id) {
       article.dataset.codexItemId = id;
     }
@@ -1947,12 +1962,23 @@ export class CodexChat {
 
   private renderRequests(): void {
     const container = this.element("#codex-chat-requests");
+    const focused = container.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+    const previousQuestions = new Map(Array.from(container.querySelectorAll<HTMLElement>("[data-question-id]"))
+      .map(card => [card.dataset.questionId, card]));
     const expanded = new Set(
       Array.from(container.querySelectorAll<HTMLElement>("[data-codex-request-id]"))
         .filter((card) => card.querySelector<HTMLDetailsElement>("details")?.open)
         .map((card) => card.dataset.codexRequestId),
     );
     container.replaceChildren();
+    const questions = [...this.questions.values()].filter(question => question.threadId === this.activeThreadId);
+    questions.sort((a, b) => Number(a.delivery === "delivered") - Number(b.delivery === "delivered") || a.createdAt - b.createdAt);
+    for (const question of questions) {
+      const previous = previousQuestions.get(question.id);
+      const card = previous?.dataset.questionVersion === String(question.updatedAt) ? previous
+        : chatQuestionCard(question, answer => this.answerQuestion(question, answer));
+      container.append(card);
+    }
     for (const event of this.pendingRequests.values()) {
       if (event.kind !== "request") {
         continue;
@@ -1967,6 +1993,41 @@ export class CodexChat {
         detail.open = true;
       }
       container.append(card);
+    }
+    if (focused?.isConnected) focused.focus({ preventScroll: true });
+  }
+
+  private updateQuestion(question: ChatQuestion): void {
+    const previous = this.questions.get(question.id);
+    if (!previous || question.updatedAt > previous.updatedAt) this.questions.set(question.id, question);
+  }
+
+  private async answerQuestion(question: ChatQuestion, answer: string | null): Promise<void> {
+    if (this.connectionUnavailable) throw new Error("Reconnect before sending your answer. Your draft is kept.");
+    const binding = this.events;
+    const revision = this.streamRevision;
+    const settings = this.selectedSettings();
+    const response = await this.fetchJson<JsonResponse & { question: ChatQuestion; needsTurn: boolean }>(
+      `/codex/requests/${encodeURIComponent(question.id)}/respond`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ result: { answer } }),
+      });
+    if (binding !== this.events) return;
+    this.updateQuestion(response.question);
+    this.renderRequests();
+    if (response.needsTurn) {
+      const result = await this.fetchJson<JsonResponse & { turn?: CodexTurn; question?: ChatQuestion }>(
+        `/codex/threads/${encodeURIComponent(question.threadId)}/turns`, {
+          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": question.id },
+          body: JSON.stringify({ questionId: question.id, taskViewpoint: this.captureTaskViewpoint?.(), ...settings }),
+        });
+      if (binding !== this.events) return;
+      if (result.question) this.updateQuestion(result.question);
+      if (result.turn && this.activeThreadId === question.threadId) this.applyTurnResponse(result.turn, revision);
+      this.renderRequests();
+    }
+    if (this.activeThreadId === question.threadId) {
+      this.renderRunningState();
+      this.scheduleThreadRefresh();
     }
   }
 

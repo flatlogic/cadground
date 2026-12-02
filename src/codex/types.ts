@@ -56,6 +56,7 @@ export interface CodexTurn {
 }
 
 export interface CodexThread {
+  questions?: import("./ChatQuestions").ChatQuestion[];
   settings?: import("./chatProviders").ChatSettings;
   id: string;
   preview: string;

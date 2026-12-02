@@ -1,5 +1,6 @@
 import { BrowserTaskJournal, BROWSER_DISCONNECT_REASON } from "./BrowserTaskJournal";
 import { ChatSubmissions } from "./ChatSubmissions";
+import { ChatQuestions, chatQuestionInstructions, type ChatQuestion } from "./ChatQuestions";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -129,6 +130,9 @@ export class CodexConversationService {
   private readonly approvalPolicy: "on-request" | "never";
   private readonly managed = process.env.CADGROUND_BROWSER_MODE === "managed";
   private readonly journal: BrowserTaskJournal;
+  readonly questions: ChatQuestions;
+  private readonly answeringQuestions = new Map<string, Promise<{ question: ChatQuestion; needsTurn: boolean }>>();
+  private readonly drainingAnswers = new Set<string>();
   readonly submissions: ChatSubmissions;
   private statusEvent: CodexStreamEvent = {
     kind: "status",
@@ -138,6 +142,7 @@ export class CodexConversationService {
   constructor(options: CodexConversationServiceOptions) {
     this.approvalPolicy = options.approvalPolicy ?? "on-request";
     this.journal = new BrowserTaskJournal(options.taskStatePath, this.managed);
+    this.questions = new ChatQuestions(options.taskStatePath && join(dirname(options.taskStatePath), "questions.json"));
     this.submissions = new ChatSubmissions(options.taskStatePath && join(dirname(options.taskStatePath), "submissions"));
     this.cwd = options.cwd;
     this.workspaceId = options.workspaceId;
@@ -240,6 +245,7 @@ export class CodexConversationService {
   subscribe(listener: (event: CodexStreamEvent) => void): () => void {
     this.subscribers.add(listener);
     listener(this.statusEvent);
+    for (const question of this.questions.all()) listener(this.questionEvent(question));
     return () => this.subscribers.delete(listener);
   }
 
@@ -330,21 +336,22 @@ export class CodexConversationService {
     // Before its first message a legacy thread has no persisted history yet.
     const fresh = this.newThreads.get(threadId);
     if (fresh && this.resumedThreads.has(threadId)) {
-      return this.submissions.restore(this.journal.overlay(structuredClone(fresh)), this.activeTurns.get(threadId));
+      return { ...this.submissions.restore(this.journal.overlay(structuredClone(fresh)), this.activeTurns.get(threadId)), questions: this.questions.all(threadId) };
     }
     try {
       const response = await this.client.request<ThreadResponse>("thread/read", { threadId, includeTurns: true });
-      return this.submissions.restore(this.journal.overlay(response.thread), this.activeTurns.get(threadId));
+      return { ...this.submissions.restore(this.journal.overlay(response.thread), this.activeTurns.get(threadId)), questions: this.questions.all(threadId) };
     } catch (error) {
       const saved = this.submissions.recoverableThreads().find(thread => thread.id === threadId);
       if (!saved || !missingRollout(error)) throw error;
-      return this.submissions.restore(saved);
+      return { ...this.submissions.restore(saved), questions: this.questions.all(threadId) };
     }
   }
 
   private async resumeThread(threadId: string, settings: ChatSettings): Promise<void> {
     const generation = this.taskGeneration;
     if (this.resumedThreads.has(threadId)) {
+      if (this.newThreads.has(threadId)) await this.injectQuestionInstructions(threadId);
       return;
     }
     await this.client.request<ThreadResponse>(
@@ -377,7 +384,7 @@ export class CodexConversationService {
                 this.workspaceId,
                 this.sceneKey,
                 this.projectRoot,
-              ),
+              ) + "\n\n" + chatQuestionInstructions(`${this.provider}:${threadId}`),
             },
           ],
         },
@@ -385,6 +392,115 @@ export class CodexConversationService {
     });
     if (generation !== this.taskGeneration) throw new Error("The Pro AI task changed while its conversation was resuming.");
     this.resumedThreads.add(threadId);
+  }
+
+  private async injectQuestionInstructions(threadId: string): Promise<void> {
+    await this.client.request("thread/inject_items", { threadId, items: [{ type: "message", role: "developer",
+      content: [{ type: "input_text", text: CADGROUND_DEVELOPER_INSTRUCTIONS(this.workspaceId, this.sceneKey, this.projectRoot) +
+        "\n\n" + chatQuestionInstructions(`${this.provider}:${threadId}`) }] }] });
+  }
+
+  askQuestion(threadId: string, input: unknown): { questionId: string; status: "pending"; message: string } {
+    const turnId = this.activeTurns.get(threadId);
+    if (!turnId) throw new Error("ask_question requires the conversation_id of an active CADground chat task.");
+    const question = this.questions.create(threadId, turnId, input);
+    this.publish(this.questionEvent(question));
+    return { questionId: question.id, status: "pending", message: "Question displayed. No answer has been given. Continue independent work; the answer will arrive as a user message in this conversation." };
+  }
+
+  private questionEvent(question: ChatQuestion): CodexStreamEvent {
+    return { kind: "notification", method: "cadground/question", params: { threadId: question.threadId, question } };
+  }
+
+  questionDelivered(id: string): ChatQuestion {
+    const previous = this.questions.get(id);
+    if (!previous) throw new Error("Question not found.");
+    const question = this.questions.save({ ...previous, delivery: "delivered", error: undefined });
+    this.publish(this.questionEvent(question));
+    return question;
+  }
+
+  questionFailed(id: string, error: unknown): void {
+    const previous = this.questions.get(id);
+    if (!previous) throw new Error("Question not found.");
+    if (previous.delivery === "delivered") return;
+    const question = this.questions.save({ ...previous, delivery: "failed", error: error instanceof Error ? error.message : String(error) });
+    this.publish(this.questionEvent(question));
+  }
+
+  async answerQuestion(id: string, answer: unknown): Promise<{ question: ChatQuestion; needsTurn: boolean }> {
+    this.assertBrowserReady();
+    const question = this.questions.answer(id, answer);
+    const pending = this.answeringQuestions.get(id);
+    if (pending) return pending;
+    if (question.delivery === "delivered") return { question, needsTurn: false };
+    const sending = this.deliverQuestionAnswer(question);
+    this.answeringQuestions.set(id, sending);
+    try { return await sending; }
+    finally { this.answeringQuestions.delete(id); }
+  }
+
+  private async deliverQuestionAnswer(question: ChatQuestion): Promise<{ question: ChatQuestion; needsTurn: boolean }> {
+    const message = this.questions.message(question.id, question.threadId);
+    try {
+      if (question.delivery === "failed") {
+        const history = await this.readThread(question.threadId);
+        if (history.turns.some(turn => turn.items.some(item => item.type === "userMessage" && Array.isArray(item.content) &&
+          item.content.some(part => typeof part !== "string" && part.type === "text" && part.text === message)))) {
+          return { question: this.questionDelivered(question.id), needsTurn: false };
+        }
+      }
+      const turnId = this.activeTurns.get(question.threadId);
+      if (!turnId || this.provider !== "codex") {
+        question = this.questions.save({ ...question, delivery: "queued", error: undefined });
+        this.publish(this.questionEvent(question));
+        return { question, needsTurn: !turnId };
+      }
+      question = this.questions.save({ ...question, delivery: "sending", error: undefined });
+      this.publish(this.questionEvent(question));
+      try {
+        await this.client.request("turn/steer", { threadId: question.threadId, expectedTurnId: turnId,
+          input: [{ type: "text", text: message, text_elements: [] }] });
+      } catch (error) {
+        // A successful completion can race the user's click. A rejected steer
+        // never starts a fresh task without the normal task authorization path.
+        if (error instanceof Error && /no active turn|not active|not in progress|turn.*(?:mismatch|does not match)/i.test(error.message)) {
+          question = this.questions.save({ ...question, delivery: "queued" });
+          this.publish(this.questionEvent(question));
+          return { question, needsTurn: true };
+        }
+        throw error;
+      }
+      return { question: this.questionDelivered(question.id), needsTurn: false };
+    } catch (error) {
+      const failed = this.questions.save({ ...question, delivery: "failed", error: error instanceof Error ? error.message : String(error) });
+      this.publish(this.questionEvent(failed));
+      throw error;
+    }
+  }
+
+  private async drainQuestionAnswers(threadId: string): Promise<void> {
+    // ACP v1 has no portable mid-turn steer. Queue in the same native session;
+    // never cancel a running task just to deliver its clarification answer.
+    if (this.provider === "codex" || this.drainingAnswers.has(threadId) || this.startingThreads.has(threadId) || this.activeTurns.has(threadId)) return;
+    const question = this.questions.all(threadId).find(item => item.delivery === "queued");
+    if (!question) return;
+    this.drainingAnswers.add(threadId);
+    try {
+      await this.submissions.run(question.id, threadId, this.questions.message(question.id, threadId), [], id => this.readThread(id), async persist => {
+        const turn = await this.startTurn(threadId, this.questions.message(question.id, threadId), [], persist, this.threadSettings.get(threadId));
+        return { turn };
+      });
+      this.questionDelivered(question.id);
+    } catch (error) {
+      console.error("[CADground AI] Could not deliver queued answer", error);
+      this.questionFailed(question.id, error);
+    } finally {
+      this.drainingAnswers.delete(threadId);
+      if (!this.activeTurns.has(threadId) && this.completedTurns.get(threadId)?.status === "completed") {
+        queueMicrotask(() => { void this.drainQuestionAnswers(threadId); });
+      }
+    }
   }
 
   async startTurn(
@@ -415,6 +531,7 @@ export class CodexConversationService {
       this.pendingStarts--;
       this.startingThreads.delete(threadId);
       this.stopAutomaticTurns.delete(threadId);
+      if (!this.activeTurns.has(threadId) && this.completedTurns.get(threadId)?.status === "completed") void this.drainQuestionAnswers(threadId);
     }
   }
 
@@ -837,6 +954,7 @@ export class CodexConversationService {
         this.activeTurns.delete(threadId);
         this.journal.complete(threadId, turn as CodexTurn);
         this.pendingIntents.delete(threadId);
+        if (turn.status === "completed") queueMicrotask(() => { void this.drainQuestionAnswers(threadId); });
       }
     }
     for (const subscriber of this.subscribers) {

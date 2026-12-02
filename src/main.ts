@@ -253,6 +253,7 @@ const startWorkspace = async (
         app.recordMcpToolTrace(command.args.entry);
         return null;
       case "scene.export":
+      case "chat.askQuestion":
       case "registration.review":
       case "relationship.review":
       case "reconstructionGate.get":

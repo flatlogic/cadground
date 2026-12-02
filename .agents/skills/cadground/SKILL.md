@@ -21,7 +21,7 @@ In order to do that job, you are given a set of tools from cadground mcp. Some a
 1. start a few general pictures of the scene. what's that? from up, from down, from a few angles.
 2. inventorize what you see: either just memorize or, if complicated, save somewhere.
 3. decide what you need to reconstruct.
-4. if anything is unclear, ask clarifying questions, but max 3
+4. if anything is unclear, ask clarifying questions, but max 3. In CADground's built-in chat, use `ask_question` with the exact `conversation_id` supplied in the chat instructions. It displays a persistent question card and returns immediately. Continue independent work; the answer arrives as another user message. Never treat the acknowledgement or a suggested option as the user's answer. Outside built-in chat, use the host agent's question mechanism.
 5. if object is not clearly isolated and is hard to work with, use isolation. for isolation (when reconstructing, so other points and object not interfere), use focus areas with bounding boxes: saves a lot of context!
 6. reconstruction order:
    a. Fundamental construction. building constructive parts (walls, floors, ceilings, roof planes, slabs, ramps, facades, structural members, and other fundamental construction) are reconstructed analytically

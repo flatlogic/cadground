@@ -61,7 +61,13 @@ createInterface({ input: process.stdin }).on('line', line => {
       break;
     case 'session/prompt':
       saved.prompt = params.prompt;
+      saved.prompts = [...(saved.prompts ?? []), params.prompt];
       persist();
+      if (params.prompt.some(item => item.text === 'question-demo')) {
+        update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I can keep inspecting while you answer.' } });
+        setTimeout(() => reply(id, { stopReason: 'end_turn' }), 350);
+        break;
+      }
       if (params.prompt.some(item => item.text === 'empty')) {
         reply(id, { stopReason: 'end_turn' });
         break;
