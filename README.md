@@ -1,6 +1,7 @@
 # CADground
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/cadground)](https://www.npmjs.com/package/cadground)
 [![Latest release](https://img.shields.io/badge/release-latest-blue)](https://github.com/flatlogic/cadground/releases/latest)
 [![Checks](https://github.com/flatlogic/cadground/actions/workflows/editor.yml/badge.svg?branch=master)](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
 [![Node.js 24](https://img.shields.io/badge/Node.js-24-339933?logo=nodedotjs&logoColor=white)](#install-and-run)
@@ -34,7 +35,44 @@ A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatl
 
 ## Install and run
 
-Install Git and Node.js 24 with npm. Then run:
+Install Node.js 24 with npm, then run the [published application](https://www.npmjs.com/package/cadground):
+
+```sh
+npx cadground@latest
+```
+
+This downloads CADground from npm, starts the local server and opens **http://127.0.0.1:5173/** in your browser. Git, a source build and a CADground Cloud account are unnecessary.
+
+Select **Roof inspection** or **Scaniverse room**, then **Use this demo**. Both examples are included and work offline after installation. You can use the editor and an external MCP client before configuring built-in AI.
+
+Seeing **“Error creating WebGL context”**? Follow [graphics troubleshooting](docs/graphics-troubleshooting.md) for browser settings, virtual machines, remote desktops and software rendering. The browser displaying the scene needs working WebGL2, including when that browser runs inside a VM.
+
+Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npx cadground@latest` again and open the existing project to continue. Projects and outputs are stored in `~/CADground/projects`, outside the installation and npm cache.
+
+Follow the [first-measurement walkthrough](docs/first-measurement.md) for a complete example with an inspection picture, measured endpoints and a saved result. It also covers common setup problems.
+
+<details>
+<summary>Install the command permanently</summary>
+
+### Install the command permanently
+
+To launch with the shorter `cadground` command:
+
+```sh
+npm install --global cadground@latest
+cadground
+```
+
+Run the same install command to update. Both installation methods use the same `~/CADground/` data folder. [Package installation, agent connection and updates](docs/npm-package.md)
+
+</details>
+
+<details>
+<summary>Alternative: clone and run from source</summary>
+
+### Clone and run from source
+
+For source development, install Git as well as Node.js 24, then run:
 
 ```sh
 git clone https://github.com/flatlogic/cadground.git
@@ -43,27 +81,7 @@ npm ci
 npm start
 ```
 
-Open **http://127.0.0.1:5173/** in a WebGL2-capable browser. Select **Roof inspection** or **Scaniverse room**, then **Use this demo**. The first installation downloads npm dependencies. Both examples ship in ordinary Git and work offline after installation. You can use the editor and an external MCP client before configuring built-in AI.
-
-Seeing **“Error creating WebGL context”**? Follow [graphics troubleshooting](docs/graphics-troubleshooting.md) for browser settings, virtual machines, remote desktops and software rendering. The browser displaying the scene needs working WebGL2, including when that browser runs inside a VM.
-
-Keep the browser tab open while an agent measures or edits geometry. Press Ctrl+C in the terminal to stop the server. Run `npm start` again and open the existing project to continue. Local projects and outputs are under `.local/projects/` by default.
-
-Follow the [first-measurement walkthrough](docs/first-measurement.md) for a complete example with an inspection picture, measured endpoints and a saved result. It also covers common setup problems.
-
-<details>
-<summary>Alternative: install the application package</summary>
-
-### Install the application package
-
-For internal testing, download and unzip the `npm-package` artifact from a successful [distribution check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml), then install its `.tgz` file. Replace `VERSION` with the downloaded archive's version:
-
-```sh
-npm install --global /path/to/cadground-VERSION.tgz
-cadground
-```
-
-This runs the built application and opens your browser. It stores projects in `~/CADground/projects`, outside the installation. Node.js 24 is required; Git and build tools are unnecessary. The npm registry release is still being prepared. [Package installation, agent connection and updates](docs/npm-package.md)
+Open **http://127.0.0.1:5173/**. The source installation stores projects and outputs under `.local/projects/` in your clone. Run `npm start` again to continue. See the [local development guide](docs/local-development.md) for configuration.
 
 </details>
 
@@ -74,7 +92,7 @@ This runs the built application and opens your browser. It stores projects in `~
 
 | | Open source on your computer | [CADground Cloud](https://cadground.ai/) |
 | --- | --- | --- |
-| Getting started | Clone this repository, or install the prepared application package | Sign in and open a project in your browser |
+| Getting started | Run `npx cadground@latest`, install the command globally, or clone this repository | Sign in and open a project in your browser |
 | Running the editor | You run the local server and keep it updated | CADground runs and updates the hosted service |
 | Projects and files | Stored on your disk; you manage backups | Stored in your Cloud project |
 | AI agents | Connect your own MCP client or use built-in harness connections with your provider configuration | Hosted AI access and usage are managed by your Cloud plan; external agent access depends on the plan |
@@ -174,7 +192,22 @@ Built-in chat also supports Codex, Claude Code, Kimi Code, OpenCode and Hermes A
 <details>
 <summary>Configure an external agent through MCP</summary>
 
-If its client supports stdio MCP, configure a server named `cadground`. Replace the example path with the absolute path to your clone:
+If its client supports stdio MCP, configure a server named `cadground`:
+
+```json
+{
+  "mcpServers": {
+    "cadground": {
+      "command": "npx",
+      "args": ["--yes", "cadground@latest", "mcp"]
+    }
+  }
+}
+```
+
+With a global installation, use `"command": "cadground"` and `"args": ["mcp"]` instead. Keep the application running separately. See [package MCP setup](docs/npm-package.md#connect-an-external-agent) for Windows clients and custom data directories or ports.
+
+For a source clone, use the absolute path to its MCP launcher:
 
 ```json
 {
@@ -223,11 +256,13 @@ After that, everything happens in CADground’s built-in chat, alongside your 3D
 3. Restart CADground from that terminal, open a project, open **Chat**, and select **Claude Code**. Leave **Model → Automatic (recommended)** selected, then ask it to inspect or measure the scene. You can also choose Claude at startup:
 
    ```sh
+   npx cadground@latest --provider claude
+
+   # With a global installation:
+   cadground --provider claude
+
    # From a source clone:
    npm start -- --provider claude
-
-   # Or, for the installed CADground application:
-   cadground --provider claude
    ```
 
 CADground speaks ACP to the external `claude-agent-acp` process, which connects to the scene through MCP. Neither the connector nor the Anthropic SDK is a CADground dependency. The separately installed connector brings its own Claude runtime and license terms. You do not need to install an Anthropic package inside the CADground repository.
@@ -259,6 +294,8 @@ On Windows, use forward-slash paths such as `C:/Program Files/nodejs/node.exe`. 
 | Transmission tower 22 | 52,294,655 measured survey points plus an aligned textured mesh | Separate download, 346.7 MB |
 
 For the tower, download [cadground-transmission-tower-22-v1.zip](https://github.com/flatlogic/cadground/releases/download/v0.1.0/cadground-transmission-tower-22-v1.zip) (the unchanged survey asset from 0.1.0). Its SHA-256 is `080d14d55a93015a0f9555e7c4b76164be88a97e78efb4d24a53ef0af6cf9348`. From the root of your clone, run `unzip -n /path/to/cadground-transmission-tower-22-v1.zip`. In PowerShell use `Expand-Archive -LiteralPath 'C:/Downloads/cadground-transmission-tower-22-v1.zip' -DestinationPath . -Force`. Select the tower in the same gallery. The archive contains prepared geometry, a conversion manifest and the Optelos notice. Loading it uses the included COPC data and requires no survey conversion.
+
+For the npm application, extract the tower into `~/CADground/datasets/` instead, preserving the archive's `scenes/` subdirectory. See [package examples](docs/npm-package.md#examples-and-optional-processing).
 
 ## Development and licensing
 

@@ -7,12 +7,45 @@ the installed application. Your chosen AI harness still needs its own model acce
 
 ## Install and start
 
-The npm registry release is being prepared. Download the tested `.tgz` package
-from [GitHub releases](https://github.com/flatlogic/cadground/releases).
-You can also unzip the `npm-package` artifact from a successful
-[package check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml)
-or build the tarball from a source clone with `npm ci` and `npm run package`.
-Replace `VERSION` with the downloaded archive's version and run:
+The application is [available on npm](https://www.npmjs.com/package/cadground).
+With Node.js 24 and npm installed, run:
+
+```sh
+npx cadground@latest
+```
+
+For a permanent installation with the shorter `cadground` command:
+
+```sh
+npm install --global cadground@latest
+cadground
+```
+
+Both methods open http://127.0.0.1:5173/ in your browser and store projects in
+`~/CADground/projects`. You do not need an npm login to install or run CADground.
+Keep the browser open for scene operations and use Ctrl+C in the terminal to stop
+the server. Run the same launch command to reopen your projects later.
+
+The browser needs working WebGL2. If the launcher opens but a scene fails with
+“Error creating WebGL context”, follow [graphics troubleshooting](graphics-troubleshooting.md)
+for browser settings, virtual machines and software rendering.
+
+### Updates
+
+Stop the server before updating. `npx cadground@latest` selects the latest published
+version on the next launch. For a global installation, run
+`npm install --global cadground@latest` again, then `cadground`. Your projects stay
+in the data folder. To use a specific release, replace `latest` with its version,
+for example `npx cadground@0.3.0`.
+
+### Install a downloaded archive
+
+You can also download the tested `.tgz` package from
+[GitHub releases](https://github.com/flatlogic/cadground/releases), unzip the
+`npm-package` artifact from a successful
+[package check](https://github.com/flatlogic/cadground/actions/workflows/editor.yml),
+or build it from a source clone with `npm ci` and `npm run package`.
+Replace `VERSION` with the downloaded archive's version:
 
 ```sh
 npm install --global /absolute/path/to/cadground-VERSION.tgz
@@ -20,17 +53,6 @@ cadground
 ```
 
 On Windows, use a path such as `C:/Downloads/cadground-VERSION.tgz`.
-The command opens http://127.0.0.1:5173/ in your browser. Keep the browser open for
-scene operations and use Ctrl+C in the terminal to stop the server.
-
-The browser needs working WebGL2. If the launcher opens but a scene fails with
-“Error creating WebGL context”, follow [graphics troubleshooting](graphics-troubleshooting.md)
-for browser settings, virtual machines and software rendering.
-
-After the package is published to npm, the intended quick start is
-`npx cadground@latest`. A permanent installation will use
-`npm install --global cadground`, followed by `cadground`.
-These registry commands are not available until publication is announced.
 
 ## Projects and configuration
 
@@ -81,6 +103,9 @@ Start the application, then configure your client's stdio MCP server:
   }
 }
 ```
+
+If you use `npx` rather than a global installation, set `"command": "npx"` and
+`"args": ["--yes", "cadground@latest", "mcp"]` instead.
 
 If your graphical client cannot find the globally installed command, use its
 absolute path. For clients that cannot execute Windows `.cmd` launchers, run the
