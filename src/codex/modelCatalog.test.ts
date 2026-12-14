@@ -1,9 +1,19 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { hostedChatModels } from "./chatProviders";
 
-// The deployed Codex 0.153.4 catalog predates gpt-6.1-sol. The catalog must
-// describe the selected model, not relabel another model or hide the warning.
 describe("CADground Codex model metadata", () => {
+  it("provides model metadata for every hosted selection", async () => {
+    const { models } = JSON.parse(await readFile(new URL("./models.json", import.meta.url), "utf8"));
+    for (const { value } of hostedChatModels({}).models) {
+      const entries = models.filter((entry: { slug: string }) => entry.slug === value);
+      expect(entries).toHaveLength(1);
+      expect(entries[0].input_modalities).toEqual(expect.arrayContaining(["text", "image"]));
+      expect(entries[0].model_messages.instructions_template).toBeTruthy();
+      if (value !== "gpt-6-astra") expect(entries[0].prefer_websockets).toBe(false);
+    }
+  });
+
   it("ships actual Sol metadata and keeps the other runtime models available", async () => {
     const catalog = JSON.parse(await readFile(new URL("./models.json", import.meta.url), "utf8"));
     const sol = catalog.models.find((model: { slug: string }) => model.slug === "gpt-6.1-sol");

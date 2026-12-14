@@ -1,30 +1,35 @@
 # Codex model catalog
 
-CADground pins Codex CLI 0.153.4 in package.json. Its bundled catalog
-predates `gpt-6.1-sol`, so a valid upstream inference request otherwise uses
-fallback instructions and limits. `modelCatalog.ts` passes the absolute catalog
-path to chat, reconstruction/resume and image-edit processes. Missing or invalid
-catalog errors remain visible. No warning filter or model-name alias is used.
+CADground pins Codex CLI 0.177.4. Use the package-local binary from the
+service PATH. The CLI must support the model metadata in `models.json`.
+Local subscription mode discovers models from the user's own harness.
 
-Sources (OpenAI Codex, Apache-2.0), retrieved 2026-10-15:
+Hosted chat defaults to Sol 6.2 on Free and Astra 6.3 on Pro. Both plans
+can select Sol 6.1. Pro can also select Astra 6.2 or Astra 6. The catalog
+supplies metadata. The hosting plan determines which models can run.
 
-- Base entries: https://github.com/openai/codex/blob/rust-v0.153.4/codex-rs/models-manager/models.json
-- `gpt-6.1-sol`: https://github.com/openai/codex/blob/rust-v0.162.0/codex-rs/models-manager/models.json
-- Configuration: https://learn.chatgpt.com/docs/enterprise/roll-out-a-gateway#use-a-model-catalog-for-custom-names
+## Upstream sources
 
-The new entry retains its official instructions, reasoning options and model
-capabilities. For HTTP Responses connections the Sol entry uses
-`prefer_websockets: false`; all existing 0.153.4 entries remain unchanged.
-Sol uses the official 272,000-token default context and 872,000 maximum; no
-account-specific context override is copied. Use the package-local Codex binary
-from the service PATH; a system-global older CLI is not the supported runtime.
+The catalog uses OpenAI Codex data under Apache 2.0.
 
-Local verification (dummy key, loopback only, no paid AI call):
+- [Base entries from 0.153.4](https://github.com/openai/codex/blob/rust-v0.153.4/codex-rs/models-manager/models.json)
+- [Sol 6.1 from 0.162.0](https://github.com/openai/codex/blob/rust-v0.162.0/codex-rs/models-manager/models.json)
+- [Sol 6.2, Astra 6.2 and Astra 6.3 from 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/models-manager/models.json)
+
+The appended entries use `prefer_websockets: false` for HTTP Responses.
+Their model IDs, instructions, context limits and reasoning options come
+from the corresponding upstream catalogs.
+
+## Verification
+
+Run the following command after installing the locked dependencies.
 
 ```sh
 node --import tsx scripts/codex-model-metadata-smoke.ts
-# To verify the same pinned CLI with a local binary:
-CADGROUND_METADATA_CODEX_COMMAND=/absolute/path/to/codex-0.153.4 node --import tsx scripts/codex-model-metadata-smoke.ts
 ```
+
+The check starts a local HTTP server and a disposable Codex home. It verifies
+that each hosted model reaches the Responses endpoint by its requested ID
+without fallback metadata. It uses a dummy key and makes no paid AI calls.
 
 See the [upstream license and notice](../../third-party/openai-codex/).

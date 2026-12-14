@@ -8,7 +8,7 @@ The repository license applies to CADground-owned material; see [NOTICE](NOTICE)
 | Scaniverse room, Scaniverse | Colored room scan, CC BY-SA 4.0. [Attribution, source and license](scenes/14_scaniverse_room/LICENSE.txt) |
 | Transmission tower 22, Optelos | Permission for CADground examples. The optional survey package includes the Optelos notice. [Example-use terms](scenes/26_optelos_demos/NOTICE.txt) |
 | Inter variable font | SIL Open Font License. [Copyright and full license](src/design-system/assets/Inter-LICENSE.txt) |
-| Codex model catalog | Derived from OpenAI Codex releases 0.153.4 and 0.162.0, with CADground-specific model configuration. [Provenance and modifications](src/codex/models.README.md) · [Apache 2.0](third-party/openai-codex/LICENSE) · [Upstream NOTICE](third-party/openai-codex/NOTICE) |
+| Codex model catalog | Derived from OpenAI Codex releases 0.153.4, 0.162.0 and 0.177.4, with CADground-specific model configuration. [Provenance and modifications](src/codex/models.README.md) · [Apache 2.0](third-party/openai-codex/LICENSE) · [Upstream NOTICE](third-party/openai-codex/NOTICE) |
 
 The gallery previews depict the corresponding licensed scenes. The README screenshot, first-measurement video, reference picture and measurement result use the Roof inspection scan and retain its CC BY 4.0 attribution above. The roof and room are distributed with their attribution notices. The generated sphere and gabled-building geometry are test fixtures.
 

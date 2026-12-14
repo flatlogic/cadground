@@ -268,7 +268,7 @@ describe("CodexConversationService", () => {
       sceneId: "upload:scan-1",
       sceneKey: "shared-file:scan-1",
       projectRoot: process.cwd(),
-      model: "gpt-6-astra",
+      model: "gpt-6.3-astra",
       reasoningEffort: "xhigh",
       launch: (_command, _args, options) =>
         spawn(process.execPath, ["-e", FAKE_APP_SERVER], options),
@@ -280,7 +280,7 @@ describe("CodexConversationService", () => {
     try {
       const thread = await service.startThread();
       expect(thread.source).toMatchObject({
-        model: "gpt-6-astra",
+        model: "gpt-6.3-astra",
         effort: "xhigh",
         threadSource:
           "cadground:workspace-images:upload:scan-1",
@@ -311,7 +311,7 @@ describe("CodexConversationService", () => {
         },
       ]);
       expect(turn.items[0]?.arguments).toMatchObject({
-        model: "gpt-6-astra",
+        model: "gpt-6.3-astra",
         effort: "xhigh",
       });
       await service.stop();

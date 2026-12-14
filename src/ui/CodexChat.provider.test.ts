@@ -38,13 +38,14 @@ describe("hosted plan model selection", () => {
     await access().loadModelOptions();
     const select = document.querySelector<HTMLSelectElement>("#codex-chat-model")!;
     expect([...select.options].map(option => [option.text, option.disabled])).toEqual([
-      ["Automatic (recommended)", false], ["Sol 6.1", false], ["Astra 6 — Upgrade to Pro", true],
+      ["Automatic (recommended)", false], ["Sol 6.2", false], ["Sol 6.1", false],
+      ["Astra 6.3 — Upgrade to Pro", true], ["Astra 6.2 — Upgrade to Pro", true], ["Astra 6 — Upgrade to Pro", true],
     ]);
     expect(access().selectedSettings()).toEqual({ modelMode: "auto" });
-    expect(document.querySelector("#codex-chat-model-status")!.textContent).toBe("Automatic uses Sol 6.1.");
+    expect(document.querySelector("#codex-chat-model-status")!.textContent).toBe("Automatic uses Sol 6.2.");
   });
 
-  it("allows both models on Pro and resets a remembered Astra selection when the plan becomes Free", async () => {
+  it("allows all hosted models on Pro and resets a remembered Astra selection when the plan becomes Free", async () => {
     let catalog = hostedChatModels({});
     vi.mocked(fetch).mockImplementation(async () => ({ ok: true, json: async () => ({ ok: true, ...catalog, data: [] }) } as Response));
     chat = create();
@@ -52,10 +53,11 @@ describe("hosted plan model selection", () => {
     await access().loadModelOptions();
     const select = document.querySelector<HTMLSelectElement>("#codex-chat-model")!;
     expect([...select.options].map(option => [option.text, option.disabled])).toEqual([
-      ["Automatic (recommended)", false], ["Astra 6", false], ["Sol 6.1", false],
+      ["Automatic (recommended)", false], ["Astra 6.3", false], ["Astra 6.2", false], ["Astra 6", false],
+      ["Sol 6.2", false], ["Sol 6.1", false],
     ]);
-    expect(document.querySelector("#codex-chat-model-status")!.textContent).toBe("Automatic uses Astra 6.");
-    for (const model of ["gpt-6.1-sol", "gpt-6-astra"]) {
+    expect(document.querySelector("#codex-chat-model-status")!.textContent).toBe("Automatic uses Astra 6.3.");
+    for (const model of ["gpt-6.1-sol", "gpt-6-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]) {
       select.value = model;
       select.dispatchEvent(new Event("change"));
       await access().loadModelOptions();
@@ -65,7 +67,7 @@ describe("hosted plan model selection", () => {
     await access().loadModelOptions();
     expect(access().selectedSettings()).toEqual({ modelMode: "auto" });
     expect(JSON.parse(window.localStorage.getItem(access().settingsKey())!)).toEqual({ modelMode: "auto" });
-    expect(select.querySelector<HTMLOptionElement>('[value="gpt-6-astra"]')!.disabled).toBe(true);
+    expect(select.querySelector<HTMLOptionElement>('[value="gpt-6.3-astra"]')!.disabled).toBe(true);
     expect(document.querySelector("#codex-chat-model-status")!.textContent).toContain("Switched to Automatic");
   });
 });

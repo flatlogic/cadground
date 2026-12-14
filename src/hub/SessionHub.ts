@@ -193,7 +193,7 @@ import {
   sceneUrlValue,
 } from "../sceneIdentity";
 import { CodexConversationService } from "../codex/CodexConversationService";
-import { chatProviders, isChatProvider, type ChatProvider, type ChatSettings } from "../codex/chatProviders";
+import { chatProviders, hostedChatModels, isChatProvider, type ChatProvider, type ChatSettings } from "../codex/chatProviders";
 import { ChatSubmissionConflict } from "../codex/ChatSubmissions";
 import type {
   CodexRequestId,
@@ -273,8 +273,8 @@ const MAX_POISSON_POINTS = 2_000_000;
 const MAX_GEOMETRY_ASSET_BYTES = 2 * 1024 * 1024 * 1024;
 const REGISTRATION_PIXEL_DIFFERENCE = 14;
 const REGISTRATION_DILATION_RADIUS = 6;
-const CODEX_MODEL =
-  process.env.CADGROUND_FREE_ORGANIZATION_ID ? "gpt-6.1-sol" : process.env.CADGROUND_CODEX_MODEL?.trim() || "gpt-6-astra";
+const CODEX_MODEL = (!process.env.CADGROUND_FREE_ORGANIZATION_ID && process.env.CADGROUND_CODEX_MODEL?.trim())
+  || hostedChatModels(process.env).defaultModel;
 const CODEX_REASONING_EFFORT = process.env.CADGROUND_LOCAL_MODE === "1" ? process.env.CADGROUND_CODEX_REASONING_EFFORT ?? "medium" : "xhigh";
 const PROJECT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const QA_REPORT_SCHEMA_PATH = fileURLToPath(

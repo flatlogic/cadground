@@ -26,13 +26,23 @@ export interface ChatModelOptions extends ChatSettings {
   efforts: string[];
 }
 
-export function hostedChatModels(env: Record<string, string | undefined>): ChatModelOptions {
+const solModels = [
+  { value: "gpt-6.2-sol", name: "Sol 6.2" },
+  { value: "gpt-6.1-sol", name: "Sol 6.1" },
+] as const;
+const astraModels = [
+  { value: "gpt-6.3-astra", name: "Astra 6.3" },
+  { value: "gpt-6.2-astra", name: "Astra 6.2" },
+  { value: "gpt-6-astra", name: "Astra 6" },
+] as const;
+
+export function hostedChatModels(env: Record<string, string | undefined>) {
   const free = Boolean(env.CADGROUND_FREE_ORGANIZATION_ID);
-  const sol = { value: "gpt-6.1-sol", name: "Sol 6.1" };
-  const astra = { value: "gpt-6-astra", name: "Astra 6" };
-  const models = free ? [sol, { ...astra, disabledReason: "Upgrade to Pro" }] : [astra, sol];
-  const defaultModel = free ? sol.value : astra.value;
-  return { model: defaultModel, defaultModel, models, efforts: [] };
+  const models: ChatModelOptions["models"] = free
+    ? [...solModels, ...astraModels.map(model => ({ ...model, disabledReason: "Upgrade to Pro" }))]
+    : [...astraModels, ...solModels];
+  const defaultModel = free ? solModels[0].value : astraModels[0].value;
+  return { model: defaultModel, defaultModel, models, efforts: [] } satisfies ChatModelOptions;
 }
 
 export function modelUnavailable(error: unknown): boolean {

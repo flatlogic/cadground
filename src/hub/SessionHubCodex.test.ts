@@ -173,30 +173,31 @@ describe("SessionHub Codex screenshots", () => {
     vi.stubEnv("CADGROUND_LOCAL_MODE", "");
     vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "test-free-organization");
     const options = await (await fetch(`${hub!.origin}/codex/models?scene=demo`)).json();
-    expect(options.defaultModel).toBe("gpt-6.1-sol");
-    expect(options.models).toEqual([
-      { value: "gpt-6.1-sol", name: "Sol 6.1" },
-      { value: "gpt-6-astra", name: "Astra 6", disabledReason: "Upgrade to Pro" },
-    ]);
-    const rejected = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
-      method: "POST", body: JSON.stringify({ message: "Inspect", model: "gpt-6-astra" }),
-    });
-    expect(await rejected.json()).toMatchObject({ ok: false, error: expect.stringContaining("Astra 6 requires Pro") });
+    expect(options.defaultModel).toBe("gpt-6.2-sol");
+    const astra = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"];
+    expect(options.models.filter((model: { disabledReason?: string }) => model.disabledReason)
+      .map((model: { value: string }) => model.value)).toEqual(astra);
+    for (const model of [...astra, "gpt-unknown"]) {
+      const rejected = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
+        method: "POST", body: JSON.stringify({ message: "Inspect", model }),
+      });
+      expect(await rejected.json()).toMatchObject({ ok: false, error: expect.stringContaining("not included in your plan") });
+    }
     const allowed = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
-      method: "POST", body: JSON.stringify({ message: "Inspect", model: "gpt-6.1-sol" }),
+      method: "POST", body: JSON.stringify({ message: "Inspect", model: "gpt-6.2-sol" }),
     });
     expect(allowed.status).toBe(201);
   });
 
-  it("offers Astra by default and Sol as a second model on Pro", async () => {
+  it.each(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])("defaults to Astra 6.3 on Pro and accepts %s", async model => {
     vi.stubEnv("CADGROUND_LOCAL_MODE", "");
     vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "");
     const options = await (await fetch(`${hub!.origin}/codex/models?scene=demo`)).json();
-    expect(options.defaultModel).toBe("gpt-6-astra");
-    expect(options.models).toEqual([
-      { value: "gpt-6-astra", name: "Astra 6" },
-      { value: "gpt-6.1-sol", name: "Sol 6.1" },
-    ]);
+    expect(options.defaultModel).toBe("gpt-6.3-astra");
+    const response = await fetch(`${hub!.origin}/codex/threads?scene=demo`, {
+      method: "POST", body: JSON.stringify({ message: "Inspect", model }),
+    });
+    expect(response.status).toBe(201);
   });
 
   it("resolves an uploaded screenshot inside the project for the agent", async () => {

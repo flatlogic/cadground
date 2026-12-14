@@ -33,7 +33,7 @@
     "@modelcontextprotocol/node": "2.1.1",
     "@modelcontextprotocol/sdk": "1.29.0",
     "@modelcontextprotocol/server": "2.4.0",
-    "@openai/codex": "0.153.4",
+    "@openai/codex": "0.177.4",
     "copc": "^0.0.9",
     "dompurify": "^3.4.14",
     "e57-js": "1.0.8",

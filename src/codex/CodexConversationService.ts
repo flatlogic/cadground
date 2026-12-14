@@ -223,7 +223,7 @@ export class CodexConversationService {
       const options = hostedChatModels(process.env);
       const model = settings.modelMode === "auto" || !settings.model ? options.defaultModel : settings.model;
       if (settings.modelMode === "custom" || !options.models.some(item => item.value === model && !item.disabledReason)) {
-        throw new Error("This model is not included in your plan. Astra 6 requires Pro.");
+        throw new Error("This model is not included in your plan. Astra requires Pro.");
       }
       return { model, effort: this.reasoningEffort };
     }

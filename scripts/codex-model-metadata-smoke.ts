@@ -1,22 +1,40 @@
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { hostedChatModels } from "../src/codex/chatProviders";
 import { CODEX_MODEL_CATALOG_ARGS } from "../src/codex/modelCatalog";
 
 // Uses a disposable Codex home and a loopback-only provider with a dummy key.
 // Interrupts before any response is needed; no real AI requests or user files.
-const probe = async (catalog: boolean) => {
+const probe = async (model: string) => {
   const home = await mkdtemp(join(tmpdir(), "cadground-model-metadata-"));
   const cli = process.env.CADGROUND_METADATA_CODEX_COMMAND;
+  const received = Promise.withResolvers<string>();
+  const provider = createServer(async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/v1/responses") {
+      res.writeHead(404).end();
+      return;
+    }
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) body += chunk;
+    received.resolve(JSON.parse(body).model);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.flushHeaders();
+  });
+  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+  const address = provider.address();
+  if (!address || typeof address === "string") throw new Error("Missing local model probe address");
   const child = spawn(cli || process.execPath, [
     ...(cli ? [] : [fileURLToPath(new URL("../node_modules/@openai/codex/bin/codex.js", import.meta.url))]),
     "app-server", "--stdio",
     "--config", 'model_provider="metadata-test"',
-    "--config", 'model_providers.metadata-test={name="Local metadata test",base_url="http://127.0.0.1:9/v1",wire_api="responses",env_key="CADGROUND_METADATA_TEST_KEY"}',
-    ...(catalog ? CODEX_MODEL_CATALOG_ARGS : []),
+    "--config", `model_providers.metadata-test={name="Local metadata test",base_url="http://127.0.0.1:${address.port}/v1",wire_api="responses",env_key="CADGROUND_METADATA_TEST_KEY"}`,
+    ...CODEX_MODEL_CATALOG_ARGS,
   ], { cwd: home, env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home,
     CADGROUND_METADATA_TEST_KEY: "dummy-not-a-real-key" }, stdio: ["pipe", "pipe", "pipe"] });
   const notifications: Array<{ method: string; params?: { message?: string } }> = [];
@@ -47,17 +65,20 @@ const probe = async (catalog: boolean) => {
   try {
     await request("initialize", { clientInfo: { name: "cadground-model-metadata-test", version: "1" } });
     child.stdin.write(JSON.stringify({ method: "initialized" }) + "\n");
-    const thread = await request("thread/start", { model: "gpt-6.1-sol", cwd: home,
+    const thread = await request("thread/start", { model, cwd: home,
       approvalPolicy: "never", sandbox: "read-only", ephemeral: true });
-    if (thread.model !== "gpt-6.1-sol") throw new Error("Selected model changed");
+    if (thread.model !== model) throw new Error("Selected model changed");
     const turn = await request("turn/start", { threadId: thread.thread.id,
       input: [{ type: "text", text: "Metadata probe only" }] });
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    const sentModel = await Promise.race([received.promise, exited]);
+    if (sentModel !== model) throw new Error(`Expected ${model} at /v1/responses, received ${sentModel}: ${stderr}`);
     await request("turn/interrupt", { threadId: thread.thread.id, turnId: turn.turn.id });
     return notifications.filter((event) => event.method === "warning" &&
       event.params?.message?.includes("fallback metadata")).map((event) => event.params!.message!);
   } finally {
     clearTimeout(timer);
+    provider.close();
+    provider.closeAllConnections();
     lines.close();
     child.kill("SIGKILL");
     await exited;
@@ -65,9 +86,8 @@ const probe = async (catalog: boolean) => {
   }
 };
 
-const baseline = await probe(false);
-const fixed = await probe(true);
-if (baseline.length !== 1 || fixed.length !== 0) {
-  throw new Error(JSON.stringify({ baseline, fixed }));
+for (const { value: model } of hostedChatModels({}).models) {
+  const warnings = await probe(model);
+  if (warnings.length) throw new Error(JSON.stringify({ model, warnings }));
+  console.log(`PASS: ${model} selected without fallback metadata.`);
 }
-console.log("PASS: original Sol metadata warning reproduced; bundled catalog removes fallback without changing the selected model.");
