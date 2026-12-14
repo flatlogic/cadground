@@ -2,30 +2,43 @@ name: Release npm application
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub release tag to retry
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: npm-release-${{ github.event.release.tag_name }}
+  group: npm-release-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
 jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      prerelease: ${{ steps.release.outputs.prerelease }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           package-manager-cache: false
       - name: Require a matching versioned release
+        id: release
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: node -e "const p=require('./package.json'); if(process.env.RELEASE_TAG !== 'v'+p.version) throw new Error('Release tag must match package.json version')"
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node -e "const p=require('./package.json'); if(process.env.RELEASE_TAG !== 'v'+p.version) throw new Error('Release tag must match package.json version')"
+          prerelease=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test -- --reporter=dot
@@ -35,13 +48,13 @@ jobs:
           version=$(node -p "require('./package.json').version")
           mkdir -p dist/npm/source
           git archive --format=tar.gz --prefix="cadground-$version-source/" --output="dist/npm/source/cadground-$version-source.tar.gz" HEAD
-          node --input-type=module <<'NODE'
+          SOURCE_REVISION=$(git rev-parse HEAD) node --input-type=module <<'NODE'
           import { readFileSync, writeFileSync } from 'node:fs';
           const path = 'dist/npm/package.json';
           const pkg = JSON.parse(readFileSync(path, 'utf8'));
           pkg.files.push('source', 'SOURCE.md');
           writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-          writeFileSync('dist/npm/SOURCE.md', `# Corresponding source\n\nThe matching TypeScript, build scripts, dependency lockfile and approved assets are in source/cadground-${pkg.version}-source.tar.gz. Extract that archive, enter its directory, and run npm ci followed by npm run package with Node.js 24 to build the application. The release workflow adds this source archive to the built package before testing and publishing it.\n\nSource revision: ${process.env.GITHUB_SHA}\nhttps://github.com/flatlogic/cadground/tree/${process.env.GITHUB_SHA}\n\nCADground-owned code is GPL-3.0-only. See LICENSE and THIRD_PARTY_NOTICES.md for the applicable terms.\n`);
+          writeFileSync('dist/npm/SOURCE.md', `# Corresponding source\n\nThe matching TypeScript, build scripts, dependency lockfile and approved assets are in source/cadground-${pkg.version}-source.tar.gz. Extract that archive, enter its directory, and run npm ci followed by npm run package with Node.js 24 to build the application. The release workflow adds this source archive to the built package before testing and publishing it.\n\nSource revision: ${process.env.SOURCE_REVISION}\nhttps://github.com/flatlogic/cadground/tree/${process.env.SOURCE_REVISION}\n\nCADground-owned code is GPL-3.0-only. See LICENSE and THIRD_PARTY_NOTICES.md for the applicable terms.\n`);
           NODE
           npm pack ./dist/npm --pack-destination ./dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -61,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -87,14 +100,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           cd dist
           sha256sum *.tgz > SHA256SUMS
           gh release upload "$RELEASE_TAG" *.tgz SHA256SUMS --clobber
 
   publish:
-    needs: [test, attach]
+    needs: [package, test, attach]
     if: github.event.repository.private == false && vars.NPM_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-24.04
     environment: npm
@@ -113,8 +126,8 @@ jobs:
           path: dist
       - name: Publish the tested tarball through npm trusted publishing
         env:
-          PRERELEASE: ${{ github.event.release.prerelease }}
+          PRERELEASE: ${{ needs.package.outputs.prerelease }}
         run: |
           tag=latest
           if [ "$PRERELEASE" = true ]; then tag=next; fi
-          npm publish dist/*.tgz --access public --provenance --tag "$tag"
+          npm publish ./dist/*.tgz --access public --provenance --tag "$tag"
