@@ -1,8 +1,14 @@
 # Changelog
 
-## 0.3.0 — release preparation
+## 0.4.0 — 2026-12-14
 
+- Position CADground as an open-source 3D agent harness for real-world scans. Update npm metadata and the README, lead with `npx cadground@latest`, and explain the observe → navigate → measure → construct → inspect → refine loop.
 - Keep agent clarifications in persistent question cards with choices, custom answers and Skip. Agents can continue independent work; answers reach the same Codex, Claude Code, Kimi Code, OpenCode or Hermes Agent conversation. Restore questions after refresh and retain failed answers for retry.
+- Update the bundled model catalog and Codex runtime while retaining earlier model choices.
+
+Run `npx cadground@latest`, or update a global installation with `npm install --global cadground@latest`. Existing projects remain in `~/CADground/projects`. Source users can pull, run `npm ci`, and restart.
+
+## 0.3.0 — 2026-12-02
 
 - Mark and highlight source points, mesh faces and whole CAD components, including mesh-only projects. Assign exact scan selections to objects for reversible hide/show, exclude exact geometry from fitting, and export retained textured source plus CAD as GLB. See [scan selections and export](docs/scan-selections.md) for UI/MCP usage and export scope compatibility.
 - Reject overlapping point/face ownership atomically using source topology, including region edits and saved scenes. Preserve object and ancestor colour overrides in exported CAD materials while retaining original scan textures.
@@ -11,7 +17,7 @@
 - Preserve Optelos and Flatlogic attribution and the separate licenses of dependencies, fonts, model catalogs and example datasets.
 - Document how recipients of the built application can obtain its corresponding source. Personal and commercial use remain allowed; user scans and generated outputs do not become GPL merely through using CADground.
 
-The license change applies to this version. Earlier internally distributed versions retain their original license terms. Existing release tags and archives are unchanged. This version is being prepared before public launch.
+The license change applies to this version. Earlier internally distributed versions retain their original license terms. Existing release tags and archives are unchanged. Version 0.3.0 was the first public npm release.
 
 ## 0.2.1 — 2026-11-10
 

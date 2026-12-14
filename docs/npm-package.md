@@ -139,10 +139,11 @@ release explicitly states otherwise. See [LICENSE](../LICENSE) and
 
 The application package contains compiled JavaScript. Its corresponding source
 includes the original TypeScript, build scripts and dependency lockfile in the
-[source repository](https://github.com/flatlogic/cadground). For a versioned
-GitHub release, download its **Source code** archive from the same release as the
-application tarball. For an Actions artifact, use the source commit identified
-by that workflow run. Keep the source and application versions matched.
+[source repository](https://github.com/flatlogic/cadground). Published npm releases
+also include `source/cadground-VERSION-source.tar.gz` and build instructions in
+`SOURCE.md`. For a versioned GitHub release, its **Source code** download contains
+the same tagged source. For an Actions preview artifact, use the source commit
+identified by that workflow run. Keep the source and application versions matched.
 
 When redistributing the application or a covered derivative, provide the
 corresponding source under GPL-3.0 as well, or use another source-delivery method

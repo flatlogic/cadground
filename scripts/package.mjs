@@ -88,13 +88,13 @@ for (const file of ["favicon.svg", "demo-previews/demo.webp", "demo-previews/gab
 }
 const packageJson = {
   name: "cadground", version: manifest.version,
-  description: "A 3D workspace for AI agents working with real-world scans. Inspect, measure and reconstruct in your browser.",
+  description: "Open-source 3D agent harness for real-world scans. Give AI agents a virtual drone and tools to inspect, measure, and reconstruct editable CAD.",
   license: "GPL-3.0-only", author: "Optelos and Flatlogic", type: "module", engines: manifest.engines,
   bin: { cadground: "src/local/cli.js" },
   files: ["src", "scripts", "ui", "scenes", ".agents", "docs", "third-party", "requirements-*.txt", "llms-read-this.md", "AGENTS.md", "NOTICE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "CONTRIBUTING.md"],
   repository: { type: "git", url: "git+https://github.com/flatlogic/cadground.git" },
   homepage: "https://cadground.ai", bugs: { url: "https://github.com/flatlogic/cadground/issues" },
-  keywords: ["3d", "cad", "point-cloud", "mcp", "ai-agents", "photogrammetry"],
+  keywords: ["ai-agents", "agent-harness", "3d", "spatial-ai", "point-cloud", "scan-to-cad", "cad", "3d-reconstruction", "mcp", "photogrammetry"],
   publishConfig: { access: "public" }, dependencies: manifest.dependencies, overrides: manifest.overrides,
 };
 await writeFile(resolve(output, "package.json"), `${JSON.stringify(packageJson, null, 2)}\n`);
