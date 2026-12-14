@@ -8,9 +8,9 @@
 [![MCP](https://img.shields.io/badge/MCP-supported-6554c0)](#connect-your-ai-agent)
 [![Agent skill](https://img.shields.io/badge/agent-skill-6554c0)](.agents/skills/cadground/SKILL.md)
 
-CADground is a 3D workspace for AI agents working with real-world scans.
+CADground is an open-source 3D agent harness for working with real-world scans.
 
-It lets your agent fly around a captured site, look at it from different angles, take pictures, do measurements and reconstruct editable CAD geometry. Think of an engineer visiting a site to inspect and measure it: CADground gives an AI agent a similar set of tools to work with the captured 3D scene.
+Give your agent eyes, movement, and tools in 3D. It navigates captured sites with a virtual drone, takes measurements, builds editable CAD geometry, and checks its work against the original scan—all in a workspace you can follow.
 
 Capture the site, open the scan and point your agent at what you need measured or reconstructed. It does the navigation and measurement work, and you review the results against the original scan.
 
@@ -101,9 +101,17 @@ Open **http://127.0.0.1:5173/**. The source installation stores projects and out
 
 Both use the shared CADground editor. Local use needs no Cloud account. Connecting an agent to a remote model provider can send prompts, pictures and tool results to that provider, even when the project itself is stored locally.
 
-The application consists of a browser UI for point clouds, meshes and CAD geometry, plus a local Node.js server for project files and agent connections. Agents use the Model Context Protocol (MCP) to interact with the scene.
-
 </details>
+
+## How the 3D agent harness works
+
+**Observe → navigate → measure → construct → inspect → refine.**
+
+Your scan is the environment: point clouds and textured meshes preserve the captured site. The agent navigates with a virtual drone and takes pictures to inspect surfaces, choose measurement points, and check its work from different angles.
+
+Through the Model Context Protocol (MCP), CADground gives the agent tools to measure the scan, create and edit CAD geometry, and compare the result with the source. It can act, inspect the result, and refine its next step in the same scene.
+
+You share that workspace with the agent: follow its view, review marked measurements and geometry, and ask for corrections in chat. The browser displays the scene; a local Node.js server keeps project files on disk and connects the agent to the tools.
 
 <a name="from-a-scan-to-measurements-reports-and-cad"></a>
 
