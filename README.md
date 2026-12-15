@@ -18,7 +18,7 @@ A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatl
 
 ![A real-world room scan compared with editable CAD, followed by a dimensioned floor plan and an individually editable CAD part](docs/media/e1-scan-to-cad.gif)
 
-**From a real-world scan to editable CAD and a dimensioned floor plan.** This 12-second example compares the scan with the reconstruction and shows an individual CAD component being moved.
+**From a real-world scan to editable CAD and a dimensioned floor plan.**
 
 [Make your first measurement](docs/first-measurement.md) · [Use CADground Cloud](https://cadground.ai/)
 
