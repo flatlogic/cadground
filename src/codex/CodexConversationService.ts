@@ -70,6 +70,7 @@ workspace-scene pair. For
 requests about inspecting, reconstructing, or modifying the scene, use the
 CADground skill and its MCP tools directly. Do not inspect or replace the MCP
 transport. Preserve observed point-cloud reality and report failures plainly.
+Operate CADground only through its MCP tools, never browsers.
 After CAD exists, inspect it over the source with take_picture view "all" (or
 mesh-cad / points-cad) so gaps and unsupported geometry remain visible.
 
