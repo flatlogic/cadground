@@ -74,6 +74,7 @@ const files = [
   "docs/graphics-troubleshooting.md",
   "docs/examples/first-measurement.json", "docs/media/roof-inspection.png", "docs/media/measurement-view.png",
   "docs/media/first-measurement.gif", "docs/media/first-measurement.mp4",
+  "docs/media/e1-scan-to-cad.gif",
   "scripts/bspline-surface-fit.py", "scripts/fixed-topology-fit.py", "scripts/minimum-obb.py",
   "scripts/poisson-reconstruct.py", "scripts/polyfit-reconstruct.py", "scripts/polyfit-reconstruct.cpp", "scripts/reconstruction_common.py",
   "scenes/10_gabled_building/gabled-building.ply", "scenes/10_gabled_building/ground-truth.json",

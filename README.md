@@ -16,9 +16,9 @@ Capture the site, open the scan and point your agent at what you need measured o
 
 A joint project by [Optelos](https://optelos.com/) and [Flatlogic](https://flatlogic.com/).
 
-![Chat beside the 3D workspace: the agent flies its virtual drone around the roof and measures the ridge endpoints](docs/media/roof-inspection.png)
+![A real-world room scan compared with editable CAD, followed by a dimensioned floor plan and an individually editable CAD part](docs/media/e1-scan-to-cad.gif)
 
-**Chat → AI agent → virtual drone → measurements in the 3D scene.** Follow the agent in Drone POV and review its result beside your request.
+**From a real-world scan to editable CAD and a dimensioned floor plan.** This 12-second example compares the scan with the reconstruction and shows an individual CAD component being moved.
 
 [Make your first measurement](docs/first-measurement.md) · [Use CADground Cloud](https://cadground.ai/)
 
@@ -112,6 +112,10 @@ Your scan is the environment: point clouds and textured meshes preserve the capt
 Through the Model Context Protocol (MCP), CADground gives the agent tools to measure the scan, create and edit CAD geometry, and compare the result with the source. It can act, inspect the result, and refine its next step in the same scene.
 
 You share that workspace with the agent: follow its view, review marked measurements and geometry, and ask for corrections in chat. The browser displays the scene; a local Node.js server keeps project files on disk and connects the agent to the tools.
+
+![Chat beside the 3D workspace: the agent flies its virtual drone around the roof and measures the ridge endpoints](docs/media/roof-inspection.png)
+
+**Chat → AI agent → virtual drone → measurements in the 3D scene.** Follow the agent in Drone POV and review its result beside your request.
 
 <a name="from-a-scan-to-measurements-reports-and-cad"></a>
 
