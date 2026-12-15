@@ -15,14 +15,17 @@ const models = [
  {model:'backup',displayName:'Backup',isDefault:false,defaultReasoningEffort:'low',supportedReasoningEfforts:[{reasoningEffort:'low'}]},
  {model:'recommended',displayName:'Recommended',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'medium'}]},
 ];
+if(scenario==='astra') {
+ models.push({model:'gpt-6.3-astra',displayName:'Astra 6.3',isDefault:false,defaultReasoningEffort:'high',supportedReasoningEfforts:[{reasoningEffort:'high'}]});
+}
 const thread = {id:'local-thread',preview:'',name:null,cwd:process.cwd(),source:'appServer',threadSource:null,
  createdAt:1,updatedAt:1,status:{type:'idle'},turns:[]};
 lines.on('line', line => {
  const {id,method,params={}}=JSON.parse(line);
  const reply = result => send({id,result});
  if(method==='initialize') return reply({userAgent:'fixture'});
- if(method==='model/list') return reply({data:params.cursor?[models[1]]:[models[0]],nextCursor:params.cursor?null:'next'});
- if(method==='config/read') return reply({config:scenario==='configured'?{model:'recommended',model_reasoning_effort:'low'}:{model:'unavailable-config',model_reasoning_effort:'ultra'}});
+ if(method==='model/list') return reply({data:params.cursor?models.slice(1):[models[0]],nextCursor:params.cursor?null:'next'});
+ if(method==='config/read') return reply({config:scenario==='configured'||scenario==='astra'?{model:'recommended',model_reasoning_effort:'low'}:{model:'unavailable-config',model_reasoning_effort:'ultra'}});
  if(method==='account/read') return reply({account:{type:'chatgpt',email:scenario==='account-switch'&&thread.turns.length>=2?'new@example.invalid':'fixture@example.invalid'}});
  if(method==='thread/start') {thread.source=params;return reply({thread});}
  if(method==='thread/read'||method==='thread/resume') return reply({thread});
@@ -110,7 +113,28 @@ describe("local automatic model selection", () => {
     expect(saved.turns[0]!.items).toContainEqual(expect.objectContaining({ type: "agentMessage", text: "Scene inspected." }));
   });
 
-  it("preserves a supported configured default and thinking effort", async () => {
+  it("defaults to Astra 6.3 over the harness's configured and advertised default", async () => {
+    const client = create("astra");
+    expect(await client.modelOptions()).toMatchObject({ defaultModel: "gpt-6.3-astra", model: "gpt-6.3-astra", effort: "high" });
+    const { thread } = await send();
+    expect(thread.source).toMatchObject({ model: "gpt-6.3-astra", effort: "high" });
+    const saved = await finished();
+    expect(saved.turns).toHaveLength(1);
+    expect(saved.turns[0]!.items[0]!.arguments).toEqual({ model: "gpt-6.3-astra", effort: "high" });
+  });
+
+  it.each(["configuration", "dropdown"])("honors an explicit %s model when Astra 6.3 is available", async choice => {
+    if (choice === "configuration") {
+      await writeFile(join(directory, "chat.json"), JSON.stringify({ providers: { codex: { model: "backup" } } }));
+    }
+    create("astra");
+    await send(choice === "dropdown" ? { model: "backup" } : { modelMode: "auto" });
+    const saved = await finished();
+    expect(saved.turns).toHaveLength(1);
+    expect(saved.turns[0]!.items[0]!.arguments).toEqual({ model: "backup", effort: "low" });
+  });
+
+  it("uses an available harness configuration and thinking effort when Astra 6.3 is unavailable", async () => {
     const client = create("configured");
     const thread = await client.startThread({ modelMode: "auto" });
     expect(thread.source).toMatchObject({ model: "recommended", effort: "low" });
@@ -119,7 +143,7 @@ describe("local automatic model selection", () => {
   it("uses the advertised default across catalog pages instead of an unavailable configured model", async () => {
     const client = create();
     const options = await client.modelOptions();
-    expect(options).toMatchObject({ defaultModel: "recommended", model: "recommended", effort: "medium", warning: expect.stringContaining("unavailable-config") });
+    expect(options).toMatchObject({ defaultModel: "recommended", model: "recommended", effort: "medium", warning: expect.stringContaining("gpt-6.3-astra") });
     expect(options.models.map(model => model.value)).toEqual(["backup", "recommended"]);
     const { thread } = await send();
     expect(thread.source).toMatchObject({ model: "recommended", effort: "medium" });

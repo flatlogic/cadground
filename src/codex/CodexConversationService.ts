@@ -200,8 +200,10 @@ export class CodexConversationService {
       cursor = page.nextCursor;
     }
     const available = catalog.data.filter(item => !this.unavailableModels.has(item.model));
-    const configured = this.model ?? defaults.config.model;
-    const recommended = available.find(item => item.model === configured) ?? available.find(item => item.isDefault) ?? available[0];
+    const configured = this.model ?? "gpt-6.3-astra";
+    const recommended = available.find(item => item.model === configured)
+      ?? available.find(item => item.model === defaults.config.model)
+      ?? available.find(item => item.isDefault) ?? available[0];
     const settings = threadId ? this.threadSettings.get(threadId) : undefined;
     const selected = available.find(item => item.model === settings?.model) ?? recommended;
     const configuredEffort = this.reasoningEffort ?? defaults.config.model_reasoning_effort;

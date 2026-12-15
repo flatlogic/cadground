@@ -3,6 +3,9 @@
 CADground pins Codex CLI 0.177.4. Use the package-local binary from the
 service PATH. The CLI must support the model metadata in `models.json`.
 Local subscription mode discovers models from the user's own harness.
+Automatic selection defaults to Astra 6.3 (`gpt-6.3-astra`) when available.
+Explicit CADground model settings take precedence; if the preferred model is
+unavailable, Automatic uses an available harness default.
 
 Hosted chat defaults to Sol 6.2 on Free and Astra 6.3 on Pro. Both plans
 can select Sol 6.1. Pro can also select Astra 6.2 or Astra 6. The catalog
