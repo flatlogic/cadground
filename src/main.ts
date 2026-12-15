@@ -312,9 +312,7 @@ const startWorkspace = async (
         uploadPointCloud: (file, onProgress) =>
           app.uploadPointCloud(file, onProgress),
       });
-      if (import.meta.env.CADGROUND_LOCAL_MODE !== "1") {
-        codexChat.open(false);
-      }
+      codexChat.open(false);
     },
     workspaceId,
     managedToken: managedRenderer?.token,

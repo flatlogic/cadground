@@ -118,11 +118,11 @@ const start = async (source?: BrowserSceneSource, deferBootstrap = false): Promi
 };
 
 describe("workspace scene restore before agent initialization", () => {
-  it("leaves the local chat closed when opening a project", async () => {
+  it("opens the local chat after the scene is ready without taking keyboard focus", async () => {
     vi.stubEnv("CADGROUND_LOCAL_MODE", "1");
     await start({ kind: "builtin", id: "demo" });
     expect(fixture.order).toContain("chat");
-    expect(fixture.openChat).not.toHaveBeenCalled();
+    expect(fixture.openChat).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it("restores the server upload before chat events and browser hello", async () => {

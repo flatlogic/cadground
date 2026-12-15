@@ -116,6 +116,10 @@ const PROMPT_SUGGESTIONS = [
     label: "Prepare a survey report (RICS)",
     prompt: "Draft a measured survey report for this scan using the report guidance in RICS Measured surveys of land, buildings and utilities, 3rd edition, section 8.7. Include scope, source files, available survey metadata, measurement methods and results, annotated views, accuracy evidence and coverage gaps. Identify assumptions and missing information.",
   },
+  {
+    label: "Reconstruct to CAD",
+    prompt: "Reconstruct the scanned site as editable CAD geometry. Preserve the scan's coordinates and units, organize the reconstruction into clearly named objects, and check dimensions and alignment against the original scan from multiple views. Distinguish measured geometry from inferred geometry and identify gaps that need review.",
+  },
 ];
 const CHAT_IMAGE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
