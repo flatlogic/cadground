@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AcpConversationClient } from "./AcpConversationClient";
 import type { AcpProvider } from "./chatProviders";
 import type { LocalChatLaunch } from "./localChatConfig";
-import type { CodexStreamEvent, CodexThread, CodexTurn } from "./types";
+import type { CodexStreamEvent, CodexThread, CodexThreadItem, CodexTurn } from "./types";
 
 let directory: string;
 let client: AcpConversationClient;
@@ -74,6 +74,20 @@ describe("native ACP chat", () => {
     expect(saved.thread.turns[0]).toMatchObject({ status: "completed" });
     expect(saved.thread.turns[0]!.items).toContainEqual(expect.objectContaining({ type: "agentMessage", text: "Scene inspected." }));
     expect(saved.thread.turns[0]!.items).toContainEqual(expect.objectContaining({ tool: "get_scene_state", status: "completed", result: { pointCount: 18000 } }));
+    const messages = saved.thread.turns[0]!.items.filter(item => item.type === "userMessage" || item.type === "agentMessage");
+    for (const item of messages) {
+      expect(item.startedAtMs).toEqual(expect.any(Number));
+      expect(item.startedAtMs).toBeGreaterThanOrEqual(saved.thread.turns[0]!.startedAt! * 1000);
+      expect(item.startedAtMs).toBeLessThanOrEqual(saved.thread.turns[0]!.completedAt! * 1000);
+    }
+    const chunks = events.flatMap(event => event.kind === "notification" && event.method === "item/completed"
+      ? [event.params.item as CodexThreadItem] : []).filter(item => item.type === "agentMessage");
+    expect(chunks).toHaveLength(2);
+    expect(chunks.map(item => item.startedAtMs)).toEqual([messages[1]!.startedAtMs, messages[1]!.startedAtMs]);
+    await client.stop();
+    client = create(provider);
+    const restored = await client.request<{ thread: CodexThread }>("thread/read", { threadId: thread.id });
+    expect(restored.thread.turns[0]!.items.filter(item => item.type === "userMessage" || item.type === "agentMessage")).toEqual(messages);
   });
 
   it("reports a rejected model, preserves input, and retries the same native session", async () => {

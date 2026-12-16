@@ -174,7 +174,9 @@ You can stop at measurements and a report when that is all the task requires.
 
 Ask for PDF or an editable document when your agent has the tools to generate it; HTML or Markdown plus CSV also work. Open **Files → Outputs**, review the generated files and select **Download**. Use **Refresh files** if a newly saved result has not appeared yet.
 
-For geometry, use **Geometry tools** to export **GLB**, **STEP**, **STL** or **CADground JSON**. GLB includes retained textured scan geometry and CAD; choose **Visible** or **All**. Mark region can select and highlight points, mesh faces or whole CAD components, and assigning a region to an object lets you hide/show that original scan part. See [scan selections and export](docs/scan-selections.md). STEP transfers reconstructed or imported CAD geometry. Check scale and orientation in the receiving application. Keep the original scan and reference files alongside the deliverables.
+To continue editing on another machine, use **File → Download CADground (.json)**. Send that file and open it with **File → Import scene JSON…**. It contains all editable CAD components and objects, including hidden ones. The original scan, chat, reference files and original imported STEP files are separate; imported models retain their embedded geometry.
+
+For other applications, use **Geometry tools** to export **CAD only (.glb)**, **Scan + CAD (.glb)**, **STEP** or **STL**, with **Visible** or **All** geometry. CAD-only export works with streamed LAZ/COPC scans; combined GLB requires a resident GLB, PLY or PCD source. Mark region can select and highlight points, mesh faces or whole CAD components, and assigning a region to an object lets you hide/show that original scan part. See [scan selections and export](docs/scan-selections.md). STEP transfers reconstructed or imported CAD geometry. Check scale and orientation in the receiving application. Keep the original scan and reference files alongside the deliverables.
 
 </details>
 

@@ -173,6 +173,27 @@ const fixture = async () => {
 };
 
 describe("textured scoped GLB export", () => {
+  it.each(["visible", "all"] as const)("exports CAD without a streamed scan in %s scope", async (scope) => {
+    const engine = new CadgroundEngine();
+    engine.addShape("box");
+    const hidden = engine.addShape("box", { position: [3, 0, 0] });
+    engine.updateComponent(hidden.id, { visible: false });
+    const document: BrowserSceneDocument = {
+      source: { kind: "shared-file", id: "tower", name: "tower.copc.laz" },
+      scene: {
+        ...engine.snapshot(),
+        coordinates: { units: "meters", upAxis: "Z", handedness: "right" },
+        pointCloud: { name: "Tower", pointCount: 215_356_646, volume, centroid: [0, 0, 0] },
+      },
+    };
+    const before = structuredClone(document);
+    const result = await exportGlbScene(document, scope, undefined, false);
+    expect(result.counts).toEqual({ sourceFaces: 0, sourcePoints: 0, cadTriangles: scope === "all" ? 24 : 12, meshes: scope === "all" ? 2 : 1 });
+    expect(parseGlbContainer(result.bytes).json.meshes).toHaveLength(result.counts.meshes);
+    expect(document).toEqual(before);
+    await expect(exportGlbScene(document, scope)).rejects.toThrow("original source");
+  });
+
   it.each(["points-first", "faces-first"])(
     "rejects legacy mixed ownership regardless of %s ordering",
     async (order) => {

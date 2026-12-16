@@ -103,6 +103,7 @@ import {
   parseSceneExport,
   serializeSceneExport,
 } from "../persistence/sceneExchange";
+import { portableCadScene } from "../persistence/portableCadScene";
 import {
   MAX_POINT_CLOUD_UPLOAD_BYTES,
   type PointCloudConversionCatalogEntry,
@@ -532,8 +533,10 @@ export class CadgroundApp {
                 class="application-menu-item"
                 type="button"
                 role="menuitem"
-                data-menu-target="export-scene"
-              ><span>Download scene</span></button>
+                id="download-cadground"
+                data-menu-export="json"
+                title="All editable CAD and objects. The source scan and project files are not included."
+              ><span>Download CADground (.json)</span></button>
               <div class="application-menu-separator" role="separator"></div>
               <button
                 class="application-menu-item is-danger"
@@ -1300,14 +1303,17 @@ export class CadgroundApp {
                   <select
                     id="export-format"
                     aria-label="Export format"
-                    title="GLB includes the textured scan and CAD. STEP and STL include CAD geometry."
+                    title="CADground preserves editable CAD. GLB, STEP and STL exchange geometry."
                   >
-                    <option value="glb">Textured GLB (.glb)</option>
+                    <option value="json">CADground editable CAD (.json)</option>
+                    <option value="glb-cad">CAD only (.glb)</option>
+                    <option value="glb">Scan + CAD (.glb)</option>
                     <option value="step">STEP (.step)</option>
                     <option value="stl">STL (.stl)</option>
-                    <option value="json">CADground (.json)</option>
+                    <option value="json-snapshot">Scene snapshot · scan required (.json)</option>
                   </select>
-                  <select id="export-scope" aria-label="Export scope">
+                  <select id="export-scope" aria-label="Export scope" disabled
+                    title="CADground JSON includes all editable CAD; geometry formats use the selected scope.">
                     <option value="visible">Visible geometry</option>
                     <option value="all">All eligible geometry</option>
                   </select>
@@ -1965,6 +1971,11 @@ export class CadgroundApp {
     this.element("#export-scene").addEventListener("click", () => {
       void this.exportCurrentScene();
     });
+    this.element("#export-format").addEventListener("change", () => {
+      const format = this.element<HTMLSelectElement>("#export-format").value;
+      this.element<HTMLSelectElement>("#export-scope").disabled =
+        format === "json" || format === "json-snapshot";
+    });
     this.element("#import-scene").addEventListener("click", () => {
       this.element<HTMLInputElement>("#scene-import-file").click();
     });
@@ -2546,7 +2557,9 @@ export class CadgroundApp {
         return;
       }
       const targetId = item.dataset.menuTarget;
-      if (targetId) {
+      if (item.dataset.menuExport === "json") {
+        void this.exportCurrentScene("json");
+      } else if (targetId) {
         this.element<HTMLElement>(`#${targetId}`).click();
       }
       const group = item.closest<HTMLDetailsElement>(
@@ -7350,23 +7363,30 @@ export class CadgroundApp {
     this.pendingModelImport = undefined;
   }
 
-  private async exportCurrentScene(): Promise<void> {
+  private async exportCurrentScene(requestedFormat?: "json"): Promise<void> {
     const button = this.element<HTMLButtonElement>("#export-scene");
-    const format = this.element<HTMLSelectElement>("#export-format").value as
+    const nativeButton = this.element<HTMLButtonElement>("#download-cadground");
+    if (button.disabled) {
+      return;
+    }
+    const format = requestedFormat ?? this.element<HTMLSelectElement>("#export-format").value as
       | "glb"
+      | "glb-cad"
       | "step"
       | "stl"
-      | "json";
+      | "json"
+      | "json-snapshot";
     const sceneDocument = this.getBrowserSceneDocument();
     button.disabled = true;
+    nativeButton.disabled = true;
     button.textContent = "Preparing…";
     try {
       let blob: Blob;
       let extension: "glb" | "step" | "stl" | "json";
-      if (format === "json") {
+      if (format === "json" || format === "json-snapshot") {
         blob = new Blob(
           [
-            serializeSceneExport(sceneDocument, {
+            serializeSceneExport(format === "json" ? portableCadScene(sceneDocument) : sceneDocument, {
               reconstructionId: this.reconstructionRun?.id,
             }),
           ],
@@ -7377,7 +7397,11 @@ export class CadgroundApp {
         const response = await fetch(this.hubUrl("/cad-exports"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ format, scope: this.element<HTMLSelectElement>("#export-scope").value }),
+          body: JSON.stringify({
+            format: format === "glb-cad" ? "glb" : format,
+            scope: this.element<HTMLSelectElement>("#export-scope").value,
+            includeSource: format === "glb",
+          }),
         });
         if (!response.ok) {
           const body = (await response.json()) as { error?: string };
@@ -7386,7 +7410,7 @@ export class CadgroundApp {
           );
         }
         blob = await response.blob();
-        extension = format;
+        extension = format === "glb-cad" ? "glb" : format;
       }
       const url = URL.createObjectURL(blob);
       const timestamp = new Date()
@@ -7400,12 +7424,14 @@ export class CadgroundApp {
       const download = document.createElement("a");
       download.href = url;
       download.download =
-        `cadground-${filenameSegment(sourceLabel)}-${timestamp}.${extension}`;
+        `cadground-${filenameSegment(sourceLabel)}-${timestamp}.${format === "json" ? "cadground.json" : extension}`;
       download.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
       this.showNotice(
-        extension === "json"
-          ? "Complete editable scene JSON downloaded."
+        format === "json"
+          ? "Editable CAD downloaded. Open it with File → Import scene JSON. The scan and project files are not included."
+          : format === "json-snapshot"
+          ? "Scene snapshot downloaded. Reopening it requires the original scan in the destination project."
           : `${extension.toUpperCase()} downloaded in ${extension === "glb" ? "meters (Y up)" : "millimeters"}.`,
       );
     } catch (error) {
@@ -7419,6 +7445,7 @@ export class CadgroundApp {
       );
     } finally {
       button.disabled = false;
+      nativeButton.disabled = false;
       button.textContent = "Download";
     }
   }

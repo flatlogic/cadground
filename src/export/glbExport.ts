@@ -219,6 +219,7 @@ export const exportGlbScene = async (
   document: BrowserSceneDocument,
   scope: ExportScope,
   source?: GlbSource,
+  includeSource = true,
 ): Promise<GlbExportResult> => {
   const views: Array<{
     buffer: number;
@@ -329,7 +330,7 @@ export const exportGlbScene = async (
   const scene = document.scene;
   const meshVisible = scope === "all" || scene.visibility.sourceMesh;
   const pointsVisible = scope === "all" || scene.visibility.pointCloud;
-  const sourceVisible = meshVisible || pointsVisible;
+  const sourceVisible = includeSource && (meshVisible || pointsVisible);
   if (source && sourceVisible) {
     let geometry: BufferGeometry;
     let instances: SourceMeshInstance[];

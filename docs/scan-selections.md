@@ -28,7 +28,17 @@ or replacing affected face selections first.
 
 ## Export
 
-Choose **GLB** and **Visible** to export the retained textured scan with CAD.
+Use **File → Download CADground (.json)** to send editable CAD to another
+CADground installation. Open it with **File → Import scene JSON…**. This includes
+all CAD components, object groups, names, colors and CAD selections, including
+hidden components. The scan, chat, pictures and project files are not included.
+Imported models retain their embedded geometry; original STEP surfaces require
+the original STEP file separately. **Scene snapshot** keeps the original scene
+references for a backup, so it requires the original scan and project files.
+
+Choose **CAD only (.glb)** to export the reconstruction without the scan. This
+also works when the scene uses a streamed LAZ/COPC scan. Choose **Scan + CAD (.glb)**
+and **Visible** to export the retained textured scan with CAD.
 GLB embeds textures and preserves UVs, materials, object names and instance
 transforms. Coordinates are metres with Y up. Reopen the result to verify it.
 **All** also includes hidden geometry. Both explicit scopes omit exclusions,

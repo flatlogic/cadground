@@ -283,8 +283,9 @@ export class AcpConversationClient {
   private startTurn(threadId: string, input: CodexTurnInput[], settings: ChatSettings): CodexTurn {
     if (this.active.has(threadId)) throw new Error("This conversation already has an active task.");
     const entry = this.thread(threadId);
-    const turn: CodexTurn = { id: randomUUID(), items: [{ type: "userMessage", id: randomUUID(), content: input }],
-      status: "inProgress", error: null, startedAt: Date.now() / 1000, completedAt: null, durationMs: null };
+    const startedAtMs = Date.now();
+    const turn: CodexTurn = { id: randomUUID(), items: [{ type: "userMessage", id: randomUUID(), content: input, startedAtMs }],
+      status: "inProgress", error: null, startedAt: startedAtMs / 1000, completedAt: null, durationMs: null };
     entry.thread.turns.push(turn);
     entry.thread.preview ||= input.filter(item => item.type === "text").map(item => item.text).join(" ").slice(0, 160);
     entry.thread.status = { type: "active" };
@@ -382,7 +383,7 @@ export class AcpConversationClient {
       active[key] ??= randomUUID();
       let item = active.turn.items.find(item => item.id === active[key]);
       if (!item) {
-        item = { id: active[key], type: thought ? "reasoning" : "agentMessage", text: "" };
+        item = { id: active[key], type: thought ? "reasoning" : "agentMessage", text: "", startedAtMs: Date.now() };
         active.turn.items.push(item);
       }
       item.text += update.content.text;

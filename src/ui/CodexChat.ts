@@ -672,7 +672,7 @@ export class CodexChat {
       const item = this.recordValue<CodexThreadItem>(event.params.item);
       if (item) {
         this.upsertItem(
-          item, true, this.eventTimestamp(event), this.eventTurnId(event.params),
+          item, true, this.messageTimestamp(item) ?? this.eventTimestamp(event), this.eventTurnId(event.params),
         );
       }
       return;
@@ -885,7 +885,7 @@ export class CodexChat {
           const timestamp = liveTimestamps.get(item.id!);
           if (timestamp !== undefined) this.itemTimestamps.set(item.id!, timestamp);
         } else {
-          this.upsertItem(item, false, this.messageTimestamp(item, turn), turn.id);
+          this.upsertItem(item, false, this.messageTimestamp(item, turn) ?? liveTimestamps.get(item.id ?? ""), turn.id);
         }
         const old = item.id ? liveItems.get(item.id) : undefined;
         const current = item.id ? this.itemElements.get(item.id) : undefined;
@@ -2640,13 +2640,14 @@ export class CodexChat {
 
   private messageTimestamp(
     item: CodexThreadItem,
-    turn: CodexTurn,
+    turn?: CodexTurn,
   ): number | undefined {
-    if (item.type === "userMessage") {
-      return turn.startedAt ?? undefined;
+    const timestamp = item.startedAtMs ?? item.completedAtMs;
+    if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+      return timestamp / 1_000;
     }
-    if (item.type === "agentMessage") {
-      return turn.completedAt ?? turn.startedAt ?? undefined;
+    if (item.type === "userMessage" && turn?.items.find(entry => entry.type === "userMessage") === item) {
+      return turn.startedAt ?? undefined;
     }
     return undefined;
   }

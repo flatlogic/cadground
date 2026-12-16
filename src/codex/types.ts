@@ -25,6 +25,8 @@ export type CodexTurnInput =
 export interface CodexThreadItem {
   type: string;
   id?: string;
+  startedAtMs?: number | null;
+  completedAtMs?: number | null;
   text?: string;
   phase?: string | null;
   content?: CodexUserInput[] | string[] | null;

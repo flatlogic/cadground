@@ -947,6 +947,50 @@ describe("SessionHub", () => {
     });
   });
 
+  it("serves CAD-only GLB from a COPC scene and rejects unsupported combined exports explicitly", async () => {
+    cloudRoot = await mkdtemp(join(tmpdir(), "cadground-native-export-test-"));
+    hub = new SessionHub("127.0.0.1", 0, join(cloudRoot, "clouds"), undefined,
+      join(cloudRoot, "conversions"), join(cloudRoot, "poisson"), join(cloudRoot, "geometry"),
+      join(cloudRoot, "reconstructions"), "native-export-test", join(cloudRoot, "state"));
+    await hub.start();
+    const engine = new CadgroundEngine();
+    engine.addShape("box");
+    const document = documentFor("tower", "Tower.laz");
+    document.source = { kind: "shared-file", id: "tower", name: "Tower.laz" };
+    document.scene = { ...document.scene, ...engine.snapshot() };
+    document.scene.pointCloud.pointCount = 215_356_646;
+    (hub as unknown as { sharedClouds: Map<string, { path: string; name: string }> }).sharedClouds.set(
+      "tower", { path: join(cloudRoot, "tower.copc.laz"), name: "Tower.laz" },
+    );
+    const browser = await openSocket(`${hub.origin.replace("http", "ws")}/ws`);
+    sockets.push(browser);
+    const bootstrap = nextMessage(browser, "session.bootstrap");
+    browser.send(JSON.stringify({ kind: "hello", pageId: "export-page", protocolVersion: BROWSER_PROTOCOL_VERSION, document }));
+    await bootstrap;
+    const request = (includeSource: unknown) => fetch(`${hub!.origin}/cad-exports`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:5173" },
+      body: JSON.stringify({ format: "glb", scope: "all", includeSource }),
+    });
+    const response = await request(false);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("model/gltf-binary");
+    const bytes = await response.arrayBuffer();
+    expect(new DataView(bytes).getUint32(0, true)).toBe(0x46546c67);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const combined = await request(true);
+      expect(combined.status).toBe(422);
+      expect(await combined.json()).toMatchObject({ error: expect.stringContaining("Choose CAD only (.glb)") });
+      const legacy = await request(undefined);
+      expect(legacy.status).toBe(422);
+      expect((await legacy.json()).error).toContain("Download CADground (.json)");
+      const invalid = await request("false");
+      expect(invalid.status).toBe(400);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("exports exact scoped geometry and publishes selection assets through project files", async () => {
     cloudRoot = await mkdtemp(join(tmpdir(), "cadground-selection-export-test-"));
     hub = new SessionHub("127.0.0.1", 0, join(cloudRoot, "clouds"), undefined,

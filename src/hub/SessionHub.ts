@@ -2136,7 +2136,9 @@ export class SessionHub {
     if (document.scene.pointCloud.pointCount === 0) return undefined;
     const cloud = this.sharedClouds.get(document.source.kind === "builtin" ? this.builtinCloudId(document.source.id) : document.source.id);
     if (cloud) {
-      if (!/\.(glb|ply|pcd)$/i.test(cloud.path)) throw new Error("GLB export requires a resident GLB, PLY or PCD source; progressive COPC is not supported.");
+      if (!/\.(glb|ply|pcd)$/i.test(cloud.path)) {
+        throw new Error("This streamed scan cannot be included in a GLB. Choose CAD only (.glb), or Download CADground (.json) to continue editing on another machine.");
+      }
       return { bytes: new Uint8Array(await readFile(cloud.path)), name: cloud.name };
     }
     const asset = await this.executeCommand({ type: "pointCloud.getAsset" }, 120_000) as PointGeometryAsset;
@@ -2144,11 +2146,11 @@ export class SessionHub {
     return { bytes: new Uint8Array(await readFile(asset.path)), name: "scene-points.ply", coordinateSpace: "scene" };
   }
 
-  private async exportSceneGeometry(document: BrowserSceneDocument, format: "glb" | "step" | "stl", scope?: ExportScope) {
+  private async exportSceneGeometry(document: BrowserSceneDocument, format: "glb" | "step" | "stl", scope?: ExportScope, includeSource = true) {
     if (format === "glb") {
-      const source = (scope === "all" || document.scene.visibility.sourceMesh || document.scene.visibility.pointCloud)
+      const source = includeSource && (scope === "all" || document.scene.visibility.sourceMesh || document.scene.visibility.pointCloud)
         ? await this.sceneExportSource(document) : undefined;
-      return exportGlbScene(document, scope ?? "visible", source);
+      return exportGlbScene(document, scope ?? "visible", source, includeSource);
     }
     const exported = await exportCadScene(document, format, async projectFilePath => {
       if (!isProjectModelPath(projectFilePath) || !/\.(stp|step)$/i.test(projectFilePath)) throw new Error("The original STEP must be a project file under files/.");
@@ -6617,14 +6619,18 @@ export class SessionHub {
           });
           return;
         }
-        const body = await this.readJson<{ format?: unknown; scope?: unknown }>(request, {});
-        if (!["glb", "step", "stl"].includes(String(body.format)) || (body.scope !== undefined && body.scope !== "visible" && body.scope !== "all")) {
-          this.sendJson(response, 400, { ok: false, error: "Choose GLB, STEP or STL and visible/all scope." });
+        const body = await this.readJson<{ format?: unknown; scope?: unknown; includeSource?: unknown }>(request, {});
+        if (
+          !["glb", "step", "stl"].includes(String(body.format)) ||
+          (body.scope !== undefined && body.scope !== "visible" && body.scope !== "all") ||
+          (body.includeSource !== undefined && typeof body.includeSource !== "boolean")
+        ) {
+          this.sendJson(response, 400, { ok: false, error: "Choose GLB, STEP or STL, visible/all scope, and a boolean includeSource." });
           return;
         }
         let exported: Awaited<ReturnType<SessionHub["exportSceneGeometry"]>>;
         try {
-          exported = await this.exportSceneGeometry(structuredClone(this.session.document), body.format as "glb" | "step" | "stl", body.scope as ExportScope | undefined);
+          exported = await this.exportSceneGeometry(structuredClone(this.session.document), body.format as "glb" | "step" | "stl", body.scope as ExportScope | undefined, body.includeSource as boolean | undefined);
         } catch (error) {
           console.error(
             `[CADground workspace ${this.workspaceId}] ${String(body.format).toUpperCase()} export failed.`,
