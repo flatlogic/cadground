@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1 — 2026-12-17
+
+- Show object and component names when hovering over CAD geometry. Respect hidden and clipped geometry, and hide tooltips during dragging or navigation.
+- Export editable CAD in CADground's native format without requiring the source scan. Keep GLB export available for CAD-only projects and scenes with progressive point clouds.
+- Preserve each chat message's timestamp when reopening a conversation.
+- Open chat when a project starts and add a clickable “Reconstruct to CAD” request.
+- Prefer GPT-6.3-Astra for automatic local Codex model selection when available. Keep manually selected models.
+- Add the scan-to-CAD animation to the README.
+
+Run `npx cadground@latest`, or update a global installation with `npm install --global cadground@latest`. Existing projects remain in `~/CADground/projects`.
+
 ## 0.4.0 — 2026-12-14
 
 - Position CADground as an open-source 3D agent harness for real-world scans. Update npm metadata and the README, lead with `npx cadground@latest`, and explain the observe → navigate → measure → construct → inspect → refine loop.

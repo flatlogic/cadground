@@ -611,6 +611,31 @@ canvas {
   white-space: nowrap;
 }
 
+.object-hover-tooltip {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 3px;
+  max-width: min(320px, calc(100% - 20px));
+  padding: 8px 11px;
+  border: 1px solid var(--cg-control-line);
+  border-radius: var(--cg-radius-control);
+  background: var(--cg-surface);
+  box-shadow: var(--cg-small-shadow);
+  color: var(--cg-ink);
+  font-size: var(--cg-text-meta);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+
+  &[hidden] {
+    display: none;
+  }
+
+  span {
+    color: var(--cg-muted);
+  }
+}
+
 .point-pick-popover {
   position: absolute;
   z-index: 4;

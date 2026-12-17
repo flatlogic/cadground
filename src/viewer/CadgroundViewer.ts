@@ -171,6 +171,12 @@ export interface ViewportPointPick {
   distance: number;
 }
 
+export interface ViewportObjectPick {
+  objectId: string;
+  name: string;
+  componentName?: string;
+}
+
 export interface PointRegionMaskSummary {
   volume: SpatialVolume;
   sourcePointCount: number;
@@ -2615,6 +2621,63 @@ export class CadgroundViewer {
     });
     this.engine.setFitEvaluation(analysis.result);
     return structuredClone(analysis.result);
+  }
+
+  pickViewportObject(clientX: number, clientY: number): ViewportObjectPick | undefined {
+    if (!this.cadGroup.visible) {
+      return undefined;
+    }
+    const bounds = this.elements.mainCanvas.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0 ||
+        clientX < bounds.left || clientX >= bounds.right ||
+        clientY < bounds.top || clientY >= bounds.bottom) {
+      return undefined;
+    }
+    const droneView = this.latestSnapshot.viewportMode === "drone";
+    const camera = droneView ? this.droneCamera : this.mainCamera;
+    if (droneView) {
+      this.setDroneCameraAspect(this.mainAspect);
+    }
+    camera.updateMatrixWorld(true);
+    const focus = droneView ? this.selectedDroneFocus() : undefined;
+    const focusedIds = this.focusedEntityIds(focus);
+    // Only raycast CAD meshes: scan points and helper outlines are not objects.
+    const entries = this.regionPickMeshes().filter(({ componentId }) =>
+      componentId && (!focusedIds || focusedIds.has(componentId)),
+    );
+    const componentIds = new Map(entries.map(({ mesh, componentId }) => [mesh, componentId!]));
+    const raycaster = new Raycaster();
+    raycaster.setFromCamera(new Vector2(
+      ((clientX - bounds.left) / bounds.width) * 2 - 1,
+      -((clientY - bounds.top) / bounds.height) * 2 + 1,
+    ), camera);
+    for (const hit of raycaster.intersectObjects(entries.map(({ mesh }) => mesh), false)) {
+      const mesh = hit.object as Mesh;
+      const material = Array.isArray(mesh.material)
+        ? mesh.material[hit.face!.materialIndex]!
+        : mesh.material;
+      const depth = -hit.point.clone().applyMatrix4(camera.matrixWorldInverse).z;
+      if (!material.visible || material.opacity === 0 ||
+          depth < camera.near || depth > camera.far ||
+          material.clippingPlanes?.some(plane => plane.distanceToPoint(hit.point) < 0) ||
+          (focus && !this.pointInsideVolume(hit.point, focus.volume))) {
+        continue;
+      }
+      const id = componentIds.get(mesh)!;
+      const component = this.latestSnapshot.shapes.find(item => item.id === id)
+        ?? this.latestSnapshot.surfaces.find(item => item.id === id)
+        ?? this.latestSnapshot.meshes.find(item => item.id === id);
+      if (!component) {
+        continue;
+      }
+      const owner = this.owningObject(id);
+      return {
+        objectId: owner?.id ?? id,
+        name: owner?.name ?? component.name,
+        componentName: owner && owner.name !== component.name ? component.name : undefined,
+      };
+    }
+    return undefined;
   }
 
   pickObject(

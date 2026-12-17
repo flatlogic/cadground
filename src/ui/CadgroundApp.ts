@@ -423,6 +423,7 @@ export class CadgroundApp {
   ) => void;
   private pictureListener?: (picture: CameraCapture) => void;
   private reconstructionRun?: ReconstructionRunState;
+  private objectHoverTimer?: number;
   private pointPickStart?: {
     pointerId: number;
     clientX: number;
@@ -1061,6 +1062,10 @@ export class CadgroundApp {
               </div>
               <div id="viewport-help" class="stage-overlay stage-overlay-bottom">
                 Click a point for coordinates · left-drag to look · WASD fly · Space up · Ctrl down · wheel to zoom
+              </div>
+              <div id="object-hover-tooltip" class="object-hover-tooltip" role="tooltip" hidden>
+                <strong id="object-hover-name"></strong>
+                <span id="object-hover-component" hidden></span>
               </div>
               <div
                 id="point-pick-popover"
@@ -1737,6 +1742,7 @@ export class CadgroundApp {
     const mainCanvas =
       this.element<HTMLCanvasElement>("#main-canvas");
     mainCanvas.addEventListener("pointerdown", (event) => {
+      this.hideObjectTooltip();
       if (this.regionBrushDraft) {
         this.pointPickStart = undefined;
         if (
@@ -1760,6 +1766,13 @@ export class CadgroundApp {
     });
     mainCanvas.addEventListener("pointermove", (event) => {
       if (!this.regionBrushDraft) {
+        this.hideObjectTooltip();
+        if (event.buttons === 0 && event.pointerType !== "touch" && !this.boundingBoxDraft) {
+          this.objectHoverTimer = window.setTimeout(() => {
+            this.objectHoverTimer = undefined;
+            this.showObjectTooltip(event.clientX, event.clientY);
+          }, 150);
+        }
         return;
       }
       this.positionRegionBrushCursor(event.clientX, event.clientY);
@@ -1812,10 +1825,13 @@ export class CadgroundApp {
       this.pointPickStart = undefined;
     });
     mainCanvas.addEventListener("pointerleave", () => {
+      this.hideObjectTooltip();
       if (!this.regionBrushDraft?.activeStroke) {
         this.hideRegionBrushCursor();
       }
     });
+    mainCanvas.addEventListener("wheel", () => this.hideObjectTooltip(), { passive: true });
+    mainCanvas.addEventListener("keydown", () => this.hideObjectTooltip());
     this.element("#close-point-pick").addEventListener("click", () => {
       this.hidePointPick();
     });
@@ -2602,6 +2618,7 @@ export class CadgroundApp {
   }
 
   private renderState(snapshot: CadgroundSnapshot): void {
+    this.hideObjectTooltip();
     const position = snapshot.camera.position;
     const forward = snapshot.camera.forward;
     const drones =
@@ -8261,6 +8278,27 @@ export class CadgroundApp {
       "#viewport-help",
       `Bounding box · click exact cloud points · ${this.overviewNavigationHelp()}`,
     );
+  }
+
+  private showObjectTooltip(clientX: number, clientY: number): void {
+    const picked = this.viewer.pickViewportObject(clientX, clientY);
+    if (!picked) {
+      return;
+    }
+    const tooltip = this.element("#object-hover-tooltip");
+    this.setText("#object-hover-name", picked.name);
+    this.setText("#object-hover-component", picked.componentName ?? "");
+    this.element("#object-hover-component").hidden = !picked.componentName;
+    tooltip.hidden = false;
+    const bounds = this.element("#main-viewport").getBoundingClientRect();
+    tooltip.style.left = `${Math.max(10, Math.min(clientX - bounds.left + 16, bounds.width - tooltip.offsetWidth - 10))}px`;
+    tooltip.style.top = `${Math.max(10, Math.min(clientY - bounds.top + 16, bounds.height - tooltip.offsetHeight - 10))}px`;
+  }
+
+  private hideObjectTooltip(): void {
+    window.clearTimeout(this.objectHoverTimer);
+    this.objectHoverTimer = undefined;
+    this.element("#object-hover-tooltip").hidden = true;
   }
 
   private showPointPick(
