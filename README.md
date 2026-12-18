@@ -1,4 +1,6 @@
 # CADground
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-flatlogic-cadground-ce7a1d10/badge.svg)](https://www.tensorblock.co/mcp/servers/github-flatlogic-cadground-ce7a1d10)
+
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/cadground)](https://www.npmjs.com/package/cadground)
