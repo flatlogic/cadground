@@ -47,13 +47,13 @@ import {
   Sphere,
   SphereGeometry,
   Texture,
-  TorusGeometry,
   Uint32BufferAttribute,
   Vector2,
   Vector3,
   WebGLRenderTarget,
   WebGLRenderer,
 } from "three";
+import { createDroneVisual } from "./droneVisual";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { CadgroundEngine } from "../core/CadgroundEngine";
 import type {
@@ -3077,94 +3077,6 @@ export class CadgroundViewer {
     this.scene.add(this.originVisual);
   }
 
-  private createDroneVisual(id: string): Group {
-    const group = new Group();
-    group.name = id;
-
-    const shell = new MeshStandardMaterial({
-      color: 0xff9d3d,
-      roughness: 0.3,
-      metalness: 0.55,
-      emissive: 0x2f1300,
-    });
-    const dark = new MeshStandardMaterial({
-        color: 0x43545e,
-      roughness: 0.25,
-      metalness: 0.8,
-    });
-    const lens = new MeshStandardMaterial({
-      color: 0x69d6ff,
-        emissive: 0x0d2c38,
-      roughness: 0.1,
-      metalness: 0.25,
-    });
-
-    const body = new Mesh(new SphereGeometry(0.23, 24, 16), shell);
-    body.scale.set(1.15, 0.62, 1.4);
-    group.add(body);
-
-    const armPoints: Array<[Vector3, Vector3]> = [
-      [new Vector3(-0.06, 0, -0.06), new Vector3(-0.44, 0, -0.42)],
-      [new Vector3(0.06, 0, -0.06), new Vector3(0.44, 0, -0.42)],
-      [new Vector3(-0.06, 0, 0.06), new Vector3(-0.44, 0, 0.42)],
-      [new Vector3(0.06, 0, 0.06), new Vector3(0.44, 0, 0.42)],
-    ];
-
-    for (const [start, end] of armPoints) {
-      const direction = end.clone().sub(start);
-      const arm = new Mesh(
-        new CylinderGeometry(0.025, 0.025, direction.length(), 10),
-        dark,
-      );
-      arm.position.copy(start).add(end).multiplyScalar(0.5);
-      arm.quaternion.setFromUnitVectors(
-        new Vector3(0, 1, 0),
-        direction.normalize(),
-      );
-      group.add(arm);
-
-      const rotor = new Mesh(new TorusGeometry(0.17, 0.018, 8, 28), shell);
-      rotor.position.copy(end);
-      rotor.rotation.x = Math.PI / 2;
-      group.add(rotor);
-
-      const hub = new Mesh(new CylinderGeometry(0.045, 0.045, 0.055, 12), dark);
-      hub.position.copy(end);
-      group.add(hub);
-    }
-
-    const cameraBody = new Mesh(
-      new CylinderGeometry(0.105, 0.13, 0.2, 20),
-      dark,
-    );
-    cameraBody.rotation.x = -Math.PI / 2;
-    cameraBody.position.z = -0.29;
-    group.add(cameraBody);
-
-    const cameraLens = new Mesh(new CylinderGeometry(0.072, 0.072, 0.015, 24), lens);
-    cameraLens.rotation.x = -Math.PI / 2;
-    cameraLens.position.z = -0.4;
-    group.add(cameraLens);
-
-    const directionGeometry = new BufferGeometry().setFromPoints([
-      new Vector3(0, 0, -0.44),
-      new Vector3(0, 0, -1.2),
-    ]);
-    group.add(
-      new Line(
-        directionGeometry,
-        new LineBasicMaterial({
-          color: 0x176f8c,
-          transparent: true,
-          opacity: 0.75,
-        }),
-      ),
-    );
-
-    group.traverse((child) => child.layers.set(1));
-    return group;
-  }
-
   private createFocusVisual(
     droneId: string,
     focus: DroneFocusState,
@@ -3247,7 +3159,7 @@ export class CadgroundViewer {
     for (const drone of drones) {
       let visual = this.droneVisuals.get(drone.id);
       if (!visual) {
-        visual = this.createDroneVisual(drone.id);
+        visual = createDroneVisual(drone.id);
         visual.scale.setScalar(this.droneHelperScale);
         this.droneVisuals.set(drone.id, visual);
         this.scene.add(visual);
