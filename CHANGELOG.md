@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-12-24
+
+- Use Scan to show the point cloud, textured mesh or both. Toggle the reconstructed geometry with Model.
+- Select Heatmap to measure distances from the scan to the model. The default tolerance is 30 mm. Adjust it, inspect local deviations or isolate areas outside tolerance.
+- See the sample size, scope, coverage, median and 95th percentile. The heatmap colours newly loaded points as you move while the statistics stay fixed for the same analysis.
+- Choose Advanced → On model to inspect local surface support. Sparse or occluded scans can leave correct surfaces unsupported.
+- Keep layer visibility in sync across the editor, MCP commands and pictures. Recalculate after model changes.
+- Update the drone visual to the Delta model.
+
+Run `npx cadground@latest`, or update a global installation with `npm install --global cadground@latest`. Existing projects remain in `~/CADground/projects`.
+
 ## 0.4.1 — 2026-12-17
 
 - Show object and component names when hovering over CAD geometry. Respect hidden and clipped geometry, and hide tooltips during dragging or navigation.

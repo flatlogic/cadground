@@ -62,7 +62,6 @@ import type {
   DroneSnapshot,
   DroneFocusState,
   FitEvaluationOptions,
-  FitEvaluationResult,
   FitFocusScope,
   FocusBounds,
   PicturePointSample,
@@ -89,11 +88,8 @@ import {
   planarBoundaryForSurface,
   triangulatePlanarSurface,
 } from "../geometry/planarSurface";
-import {
-  evaluateFit,
-  type FitAnalysis,
-  type PointCloudSample,
-} from "../fit/evaluateFit";
+import { FitHeatmap, scanGeometry, type SampleProvider } from "./FitHeatmap";
+import { EXCLUDED, mm, SUPPORT_LIMIT, type FitSource } from "../fit/heatmap";
 import { focusedObjectGeometrySignatures } from "../validation/objectGeometrySignature";
 import {
   extractIndexedMesh,
@@ -120,7 +116,6 @@ import {
   type IdentifiedPoint,
 } from "../geometry/regionBoundsEvidence";
 import { estimatePointSpacing } from "../fit/evaluateFit";
-import { sourceMeshSupport } from "../fit/sourceMeshSupport";
 import {
   droneVisualScale,
   pointHighlightStyle,
@@ -166,6 +161,7 @@ export interface PicturePointGeometryPayload {
 }
 
 export interface ViewportPointPick {
+  deviation?: string;
   pointId: number;
   worldPoint: Vec3;
   distance: number;
@@ -175,6 +171,7 @@ export interface ViewportObjectPick {
   objectId: string;
   name: string;
   componentName?: string;
+  deviation?: string;
 }
 
 export interface PointRegionMaskSummary {
@@ -524,11 +521,8 @@ export class CadgroundViewer {
   private lastPointCloudViewDetailKey = "";
   private pointCloudViewDetailAbortController?: AbortController;
   private sourceMesh?: Group;
-  private fitSourceMesh?: {
-    source: Object3D;
-    scope: string;
-    index: ReturnType<typeof sourceMeshSupport>;
-  };
+  heatmap?: FitHeatmap;
+  private heatmapMaterial?: PointsMaterial;
   private readonly pointHighlights = new Map<
     number,
     ActivePointHighlight
@@ -560,8 +554,6 @@ export class CadgroundViewer {
     string,
     PicturePointGeometryPayload
   >();
-  private lastFitAnalysis?: FitAnalysis;
-  private pendingFitEvaluation?: string;
   private pointColorMode = "";
   private cadRenderKey = "";
   private latestSnapshot: CadgroundSnapshot;
@@ -654,6 +646,11 @@ export class CadgroundViewer {
 
     this.engine.subscribe((snapshot) => {
       this.latestSnapshot = snapshot;
+      const fit = this.heatmap;
+      if (fit && (snapshot.modelRevision !== fit.revision ||
+          (fit.focus && JSON.stringify(this.fitFocus(fit.focus.droneId)) !== JSON.stringify(fit.focus)))) {
+        this.resetHeatmap("The model or focus changed. Recalculate to see current distances.");
+      }
       this.syncDrone(snapshot);
       this.syncVisibility(snapshot);
       this.syncCad(
@@ -666,7 +663,7 @@ export class CadgroundViewer {
       this.syncPointCloudSelection();
       this.syncSurfaceEvidence(snapshot);
       this.syncPointRegionMembership(snapshot);
-      this.syncFitHeatmap(snapshot);
+      this.applyPointExclusionColors(snapshot.regions);
     });
     this.engine.setCameraCaptureHandler((droneId, options) =>
       this.capture(options, droneId),
@@ -680,6 +677,7 @@ export class CadgroundViewer {
   }
 
   clearPointCloud(): void {
+    this.resetHeatmap("The scan changed. Recalculate for this scan.");
     this.setDraftBoundingBox();
     this.sourceAnalysisGeometry?.dispose();
     this.sourceAnalysisGeometry = undefined;
@@ -749,9 +747,7 @@ export class CadgroundViewer {
     });
     this.pointCloudBounds = bounds.clone();
     this.pointCloudSourcePointCount = pointCount;
-    this.lastFitAnalysis = undefined;
-    this.pendingFitEvaluation = undefined;
-    this.pointColorMode = "";
+    this.pointColorMode = "original";
     this.cadRenderKey = "";
   }
 
@@ -1026,6 +1022,7 @@ export class CadgroundViewer {
     for (const [key, point] of this.progressivePointClouds) {
       point.visible = keys.has(key);
     }
+    this.heatmap?.update();
     this.viewportPointIdBuffer = undefined;
   }
 
@@ -1049,7 +1046,7 @@ export class CadgroundViewer {
     ) {
       throw new Error(`COPC node ${batch.key} has inconsistent attributes.`);
     }
-    const point = new Points(batch.geometry, this.pointCloudMaterial);
+    const point = new Points(batch.geometry, this.heatmapMaterial ?? this.pointCloudMaterial);
     point.name = "point-cloud";
     point.visible =
       this.progressivePointCloudVisibleKeys?.has(batch.key) ?? true;
@@ -1070,11 +1067,11 @@ export class CadgroundViewer {
     this.cloudGroup.add(point);
     this.viewportPointIdBuffer = undefined;
     this.surfaceEvidenceRenderKey = "";
-    this.pointColorMode = "";
     this.syncPointCloudSelection(sceneSnapshot);
     this.syncSurfaceEvidence(sceneSnapshot);
     this.syncPointRegionMembership(sceneSnapshot);
-    this.syncFitHeatmap(sceneSnapshot);
+    this.applyPointExclusionColors(sceneSnapshot.regions, point);
+    this.heatmap?.update();
     this.syncVisibility(sceneSnapshot);
   }
 
@@ -1094,6 +1091,7 @@ export class CadgroundViewer {
     }
     this.progressivePointCloudRanges.splice(rangeIndex, 1);
     this.progressiveOriginalPointColors.delete(key);
+    this.heatmap?.update();
     this.viewportPointIdBuffer = undefined;
     this.surfaceEvidenceRenderKey = "";
   }
@@ -1131,7 +1129,7 @@ export class CadgroundViewer {
   }
 
   setSourceMesh(sourceMesh?: Group, snapshot = this.latestSnapshot): void {
-    this.fitSourceMesh = undefined;
+    this.resetHeatmap("The source mesh changed. Recalculate for this scan.");
     this.clearSourceDisplayMeshes();
     if (this.sourceMesh) {
       disposeObject(this.sourceMesh);
@@ -1268,6 +1266,7 @@ export class CadgroundViewer {
     ]);
     return {
       pointId,
+      deviation: this.pointDeviation(resolved),
       worldPoint: worldPoint.toArray() as Vec3,
       distance: worldPoint.distanceTo(camera.position),
     };
@@ -1403,22 +1402,29 @@ export class CadgroundViewer {
           this.latestSnapshot.objects.map(({ id }) => id),
       ),
       visibility: structuredClone(viewpoint.visibility),
-      fitEvaluation: this.latestSnapshot.fitEvaluation
-        ? {
-            evaluatedAt: this.latestSnapshot.fitEvaluation.evaluatedAt,
-            modelRevision: this.latestSnapshot.fitEvaluation.modelRevision,
-            targetGeometrySignatures: structuredClone(
-              this.latestSnapshot.fitEvaluation.targetGeometrySignatures,
-            ),
-            accepted: this.latestSnapshot.fitEvaluation.accepted,
-            tolerance: this.latestSnapshot.fitEvaluation.tolerance,
-            focus: this.latestSnapshot.fitEvaluation.focus
-              ? structuredClone(this.latestSnapshot.fitEvaluation.focus)
-              : undefined,
-          }
-        : undefined,
+      ...this.captureFitState(),
       visibleObjects,
     };
+  }
+
+  private captureFitState(): Pick<RenderedCameraCapture, "heatmap" | "fitEvaluation"> {
+    const fit = this.heatmap;
+    const heatmap = fit?.active ? {
+      onModel: fit.onModel,
+      outsideOnly: fit.outsideOnly.value,
+      tolerance: fit.tolerance.value,
+      focus: structuredClone(fit.focus),
+      pending: !fit.analysis || fit.completed < fit.total,
+    } : undefined;
+    const result = fit?.active ? fit.analysis?.result : this.latestSnapshot.fitEvaluation;
+    // A changed colour threshold does not constitute a new fit acceptance decision.
+    if (!result || (heatmap && result.tolerance !== heatmap.tolerance)) {
+      return { heatmap };
+    }
+    const { evaluatedAt, modelRevision, targetGeometrySignatures, accepted, tolerance, focus } = result;
+    return { heatmap, fitEvaluation: structuredClone({
+      evaluatedAt, modelRevision, targetGeometrySignatures, accepted, tolerance, focus,
+    }) };
   }
 
   setNavigationMode(mode: OverviewNavigationMode): void {
@@ -2280,7 +2286,7 @@ export class CadgroundViewer {
       this.scene.add(sectionContours);
     }
 
-    const pointMaterial = this.pointCloudMaterial;
+    const pointMaterial = this.heatmapMaterial ?? this.pointCloudMaterial;
     const previousPointSize = pointMaterial?.size;
     if (pointMaterial) {
       pointMaterial.size = ORTHOGRAPHIC_POINT_SIZE_PIXELS;
@@ -2339,20 +2345,7 @@ export class CadgroundViewer {
           this.latestSnapshot.objects.map(({ id }) => id),
         ),
         visibility: structuredClone(this.latestSnapshot.visibility),
-        fitEvaluation: this.latestSnapshot.fitEvaluation
-          ? {
-              evaluatedAt: this.latestSnapshot.fitEvaluation.evaluatedAt,
-              modelRevision: this.latestSnapshot.fitEvaluation.modelRevision,
-              targetGeometrySignatures: structuredClone(
-                this.latestSnapshot.fitEvaluation.targetGeometrySignatures,
-              ),
-              accepted: this.latestSnapshot.fitEvaluation.accepted,
-              tolerance: this.latestSnapshot.fitEvaluation.tolerance,
-              focus: this.latestSnapshot.fitEvaluation.focus
-                ? structuredClone(this.latestSnapshot.fitEvaluation.focus)
-                : undefined,
-            }
-          : undefined,
+        ...this.captureFitState(),
         visibleObjects,
       };
     } finally {
@@ -2569,58 +2562,101 @@ export class CadgroundViewer {
     return { sourcePointCount, eligiblePointCount };
   }
 
-  evaluateFit(
-    options: FitEvaluationOptions = {},
-    droneId?: string,
-  ): FitEvaluationResult {
-    const snapshot = this.engine.snapshot();
-    const focus = this.fitFocus(droneId);
-    const cloud = this.samplePointCloud(
-      options.cloudSampleLimit ?? 30_000,
-      snapshot.regions,
-      focus?.volume,
-      focus?.regionId,
-    );
-    return this.evaluateFitSample(cloud, options, focus, snapshot);
+  private pointDeviation(resolved: ResolvedPointCloudPoint): string | undefined {
+    if (!this.heatmap?.active || this.heatmap.onModel) {
+      return undefined;
+    }
+    const { distance, entityId } = this.heatmap.inspect(resolved.point, resolved.localIndex);
+    if (distance < 0) {
+      return distance === EXCLUDED ? "Excluded" : "Unmeasured";
+    }
+    const name = entityId && (this.owningObject(entityId)?.name ??
+      [...this.latestSnapshot.shapes, ...this.latestSnapshot.surfaces, ...this.latestSnapshot.meshes]
+        .find(item => item.id === entityId)?.name);
+    return `${mm(distance)} mm to ${name || "model"}`;
   }
 
-  evaluateFitWithSample(
-    cloud: PointCloudSample,
-    options: FitEvaluationOptions = {},
-    droneId?: string,
-  ): FitEvaluationResult {
-    const snapshot = this.engine.snapshot();
-    return this.evaluateFitSample(
-      cloud,
-      options,
-      this.fitFocus(droneId),
-      snapshot,
-    );
-  }
-
-  private fitFocus(droneId?: string): FitFocusScope | undefined {
-    const drone = droneId ? this.engine.getDrone(droneId) : undefined;
-    return drone?.focus
-      ? {
-          droneId: drone.id,
-          ...structuredClone(drone.focus),
-        }
-      : undefined;
-  }
-
-  private evaluateFitSample(
-    cloud: PointCloudSample,
+  startFit(
     options: FitEvaluationOptions,
     focus: FitFocusScope | undefined,
-    snapshot: CadgroundSnapshot,
-  ): FitEvaluationResult {
-    const analysis = evaluateFit(cloud, snapshot, options, focus);
-    this.lastFitAnalysis = analysis;
-    this.engine.setVisibility({
-      residualHeatmap: analysis.result.options.showHeatmap,
-    });
-    this.engine.setFitEvaluation(analysis.result);
-    return structuredClone(analysis.result);
+    sample: SampleProvider | undefined,
+    changed: () => void,
+    requireModel: boolean,
+  ): FitHeatmap {
+    this.resetHeatmap("A new fit evaluation replaced this one.");
+    const source: FitSource = {};
+    const snapshot = this.latestSnapshot;
+    if (!sample) {
+      const geometry = this.sourceAnalysisGeometry;
+      if (!geometry || !this.pointCloud) {
+        throw new Error("Fit evaluation requires a loaded point cloud.");
+      }
+      this.pointCloud.updateWorldMatrix(true, false);
+      source.cloud = scanGeometry(geometry, this.pointCloud.matrixWorld);
+      const exclusions = snapshot.regions.filter(region => region.mode === "exclude");
+      if (exclusions.length) {
+        source.excludedPoints = this.excludedSourcePoints(exclusions);
+        if (geometry.index) {
+          source.excludedFaces = sourceSelectionMasks(exclusions.flatMap(region => regionElements(region.membership)), geometry).faces;
+        }
+      }
+      const membership = snapshot.regions.find(region => region.id === focus?.regionId)?.membership;
+      if (membership && membership.kind !== "volume") {
+        source.focusedPoints = sourceRegionPoints(membership, geometry);
+        if (geometry.index) {
+          source.focusedFaces = sourceSelectionMasks(regionElements(membership), geometry).faces;
+        }
+      }
+      if (this.sourceMesh) {
+        source.meshes = sourceMeshInstances(this.sourceMesh).map(part => scanGeometry(part.geometry, part.matrix));
+      } else if (geometry.index) {
+        source.meshes = [source.cloud];
+      }
+    }
+    this.heatmap = new FitHeatmap(snapshot, options, focus, source, sample, () => this.pointCloudObjects(), () => {
+      if (this.heatmap?.error) {
+        this.updateHeatmapDisplay();
+      }
+      this.viewportPointIdBuffer = undefined;
+      changed();
+    }, requireModel);
+    return this.heatmap;
+  }
+
+  resetHeatmap(message: string): void {
+    if (this.heatmap) {
+      this.heatmap.dispose(message);
+      this.heatmap = undefined;
+      this.updateHeatmapDisplay();
+    }
+  }
+
+  updateHeatmapDisplay(): void {
+    const fit = this.heatmap;
+    if (fit?.active && !fit.onModel && this.pointCloudMaterial) {
+      if (!this.heatmapMaterial) {
+        this.heatmapMaterial = this.pointCloudMaterial.clone();
+        fit.shade(this.heatmapMaterial, false);
+      }
+    } else {
+      this.heatmapMaterial?.dispose();
+      this.heatmapMaterial = undefined;
+    }
+    for (const point of this.pointCloudObjects()) {
+      point.material = this.heatmapMaterial ?? this.pointCloudMaterial!;
+    }
+    this.viewportPointIdBuffer = undefined;
+    const snapshot = this.latestSnapshot;
+    this.syncVisibility(snapshot);
+    this.syncCad(snapshot.shapes, snapshot.surfaces, snapshot.meshes, snapshot.objects, snapshot.regions);
+    if (fit?.active) {
+      fit.update();
+    }
+  }
+
+  private fitFocus(droneId: string): FitFocusScope | undefined {
+    const drone = this.latestSnapshot.drones?.find(item => item.id === droneId);
+    return drone?.focus ? { droneId, ...drone.focus } : undefined;
   }
 
   pickViewportObject(clientX: number, clientY: number): ViewportObjectPick | undefined {
@@ -2671,7 +2707,26 @@ export class CadgroundViewer {
         continue;
       }
       const owner = this.owningObject(id);
+      let deviation: string | undefined;
+      const fit = this.heatmap;
+      if (fit?.active && fit.analysis && fit.onModel && hit.face && hit.barycoord) {
+        const { a, b, c } = hit.face;
+        const distances = mesh.geometry.getAttribute("fitDistance");
+        const distance = hit.barycoord.dot(new Vector3(distances.getX(a), distances.getX(b), distances.getX(c)));
+        if (fit.outsideOnly.value && distance <= fit.tolerance.value) {
+          continue;
+        }
+        if (distance < 0) {
+          deviation = distance < -1.5 ? "Excluded" : "Unmeasured";
+        } else {
+          deviation = `≈ ${mm(distance)} mm to scan`;
+          if (distance > fit.tolerance.value * SUPPORT_LIMIT) {
+            deviation += " · no nearby support";
+          }
+        }
+      }
       return {
+        deviation,
         objectId: owner?.id ?? id,
         name: owner?.name ?? component.name,
         componentName: owner && owner.name !== component.name ? component.name : undefined,
@@ -3323,8 +3378,7 @@ export class CadgroundViewer {
       modelRevision: this.latestSnapshot.modelRevision,
       selectedObjectId: this.latestSnapshot.selectedObjectId,
       activeRegionId,
-      residualHeatmap: this.latestSnapshot.visibility.residualHeatmap,
-      fitEvaluation: this.latestSnapshot.fitEvaluation?.evaluatedAt,
+      onModel: Boolean(this.heatmap?.active && this.heatmap.onModel && this.heatmap.analysis),
       appearance: {
         shapes: shapes.map(({ id, color, visible }) => ({
           id,
@@ -3373,6 +3427,9 @@ export class CadgroundViewer {
     if (activeRegion) {
       this.cadGroup.add(this.createRegionVisual(activeRegion));
     }
+    if (this.heatmap?.active && this.heatmap.onModel && this.heatmap.analysis) {
+      this.heatmap.colourModel(this.cadGroup);
+    }
   }
 
   private createShapeVisual(shape: ShapeState): Group {
@@ -3406,12 +3463,9 @@ export class CadgroundViewer {
       geometry.rotateX(Math.PI / 2);
     }
 
-    const fitColor = this.entityFitColor(
-      shape.id,
-      this.objectColor(shape.id, shape.color),
-    );
+    const color = this.objectColor(shape.id, shape.color);
     const material = new MeshStandardMaterial({
-      color: fitColor,
+      color,
       emissive: selected ? 0x5a2600 : 0x281000,
       roughness: 0.38,
       metalness: 0.18,
@@ -3426,7 +3480,7 @@ export class CadgroundViewer {
     group.add(mesh);
 
     const edgeMaterial = new LineBasicMaterial({
-      color: fitColor,
+      color,
       transparent: true,
       opacity: selected ? 0.95 : 0.68,
       clippingPlanes,
@@ -3521,12 +3575,9 @@ export class CadgroundViewer {
       geometry.computeVertexNormals();
     }
 
-    const fitColor = this.entityFitColor(
-      surface.id,
-      this.objectColor(surface.id, surface.color),
-    );
+    const color = this.objectColor(surface.id, surface.color);
     const material = new MeshStandardMaterial({
-      color: fitColor,
+      color,
       emissive: selected ? 0x0c3b43 : 0x06272d,
       roughness: 0.34,
       metalness: 0.12,
@@ -3542,7 +3593,7 @@ export class CadgroundViewer {
     const edges = new LineSegments(
       new EdgesGeometry(geometry, 14),
       new LineBasicMaterial({
-        color: fitColor,
+        color,
         transparent: true,
         opacity: selected ? 0.95 : 0.78,
       }),
@@ -3577,16 +3628,13 @@ export class CadgroundViewer {
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
 
-    const fitColor = this.entityFitColor(
-      meshState.id,
-      this.objectColor(meshState.id, meshState.color),
-    );
+    const color = this.objectColor(meshState.id, meshState.color);
     const group = new Group();
     group.name = meshState.id;
     const mesh = new Mesh(
       geometry,
       new MeshStandardMaterial({
-        color: fitColor,
+        color,
         emissive: selected ? 0x0c3b43 : 0x06272d,
         roughness: 0.38,
         metalness: 0.08,
@@ -3603,7 +3651,7 @@ export class CadgroundViewer {
       const edges = new LineSegments(
         new EdgesGeometry(geometry, 18),
         new LineBasicMaterial({
-          color: fitColor,
+          color,
           transparent: true,
           opacity: selected ? 1 : 0.78,
         }),
@@ -3677,7 +3725,7 @@ export class CadgroundViewer {
     if (!this.pointCloudMaterial) {
       return;
     }
-    const material = this.pointCloudMaterial;
+    const material = this.heatmapMaterial ?? this.pointCloudMaterial;
     const selected = snapshot.selectedObjectId === "point-cloud";
     material.size = this.pointCloudBaseSize * (selected ? 1.35 : 1);
     material.opacity = selected ? 1 : this.pointCloudSourcePointCount < 1_000
@@ -3861,262 +3909,6 @@ export class CadgroundViewer {
     this.cadGroup.visible = snapshot.visibility.cad;
   }
 
-  private syncFitHeatmap(snapshot: CadgroundSnapshot): void {
-    const evaluation = snapshot.fitEvaluation;
-    if (!snapshot.visibility.residualHeatmap || !evaluation) {
-      this.applyPointExclusionColors(snapshot.regions);
-      return;
-    }
-    const current = this.lastFitAnalysis?.result;
-    if (
-      current?.evaluatedAt === evaluation.evaluatedAt &&
-      current.modelRevision === evaluation.modelRevision
-    ) {
-      this.applyPointResidualColors(this.lastFitAnalysis!);
-      return;
-    }
-    const key = `${evaluation.evaluatedAt}:${evaluation.modelRevision}`;
-    if (this.pendingFitEvaluation === key) {
-      return;
-    }
-    this.pendingFitEvaluation = key;
-    queueMicrotask(() => {
-      try {
-        const latest = this.engine.snapshot();
-        if (
-          !latest.fitEvaluation ||
-          latest.fitEvaluation.evaluatedAt !== evaluation.evaluatedAt ||
-          latest.fitEvaluation.modelRevision !== evaluation.modelRevision
-        ) {
-          return;
-        }
-        const analysis = evaluateFit(
-          this.samplePointCloud(
-            latest.fitEvaluation.options.cloudSampleLimit,
-            latest.regions,
-            latest.fitEvaluation.focus?.volume,
-            latest.fitEvaluation.focus?.regionId,
-          ),
-          latest,
-          latest.fitEvaluation.options,
-          latest.fitEvaluation.focus,
-        );
-        this.lastFitAnalysis = {
-          ...analysis,
-          result: structuredClone(latest.fitEvaluation),
-        };
-        this.applyPointResidualColors(this.lastFitAnalysis);
-        this.syncCad(
-          latest.shapes,
-          latest.surfaces,
-          latest.meshes,
-          latest.objects,
-          latest.regions,
-        );
-      } finally {
-        if (this.pendingFitEvaluation === key) {
-          this.pendingFitEvaluation = undefined;
-        }
-      }
-    });
-  }
-
-  private samplePointCloud(
-    limit: number,
-    regions: PointRegionState[],
-    focusVolume?: SpatialVolume,
-    focusRegionId?: string,
-  ): PointCloudSample {
-    const residentPointCount = this.residentPointCount();
-    if (residentPointCount === 0) {
-      throw new Error("Fit evaluation requires a loaded point cloud.");
-    }
-    const exclusions = regions.filter(
-      (region) => region.mode === "exclude",
-    );
-    const excludedPointsMask = this.excludedSourcePoints(regions);
-    const focusedRegion = regions.find(region => region.id === focusRegionId);
-    const focusMask = focusedRegion?.membership && focusedRegion.membership.kind !== "volume" && this.sourceAnalysisGeometry
-      ? sourceRegionPoints(focusedRegion.membership, this.sourceAnalysisGeometry) : undefined;
-    const excludedFaces = this.sourceAnalysisGeometry ? sourceSelectionMasks(exclusions.flatMap(region => regionElements(region.membership)), this.sourceAnalysisGeometry).faces : undefined;
-    const selectedFaces = focusedRegion?.membership && focusedRegion.membership.kind !== "volume" && this.sourceAnalysisGeometry
-      ? sourceSelectionMasks(regionElements(focusedRegion.membership), this.sourceAnalysisGeometry).faces : undefined;
-    const meshSource = this.sourceMesh ??
-      (this.sourceAnalysisGeometry?.getIndex() ? new Mesh(this.sourceAnalysisGeometry) : undefined);
-    let supportMesh: ReturnType<typeof sourceMeshSupport> | undefined;
-    if (meshSource) {
-      const volumes = regionVolumeExclusions(exclusions).map(region => region.volume);
-      const scope = JSON.stringify({ focusVolume, exclusions, membership: focusedRegion?.membership });
-      if (
-        this.fitSourceMesh?.source !== meshSource ||
-        this.fitSourceMesh.scope !== scope
-      ) {
-        this.fitSourceMesh = {
-          source: meshSource,
-          scope,
-          index: sourceMeshSupport(meshSource, focusVolume, volumes, faceId => (!excludedFaces || !pointRegionMaskHas(excludedFaces, faceId)) && (!selectedFaces || pointRegionMaskHas(selectedFaces, faceId))),
-        };
-      }
-      supportMesh = this.fitSourceMesh.index;
-    }
-    const activePoints: Array<{ pointId: number; world: Vec3 }> = [];
-    const minimum = new Vector3(
-      Number.POSITIVE_INFINITY,
-      Number.POSITIVE_INFINITY,
-      Number.POSITIVE_INFINITY,
-    );
-    const maximum = new Vector3(
-      Number.NEGATIVE_INFINITY,
-      Number.NEGATIVE_INFINITY,
-      Number.NEGATIVE_INFINITY,
-    );
-    let excludedPoints = 0;
-    let outsideFocusPoints = 0;
-    this.forEachResidentPoint((pointId, point) => {
-      if (this.sourcePointExcluded(pointId, point, regions, excludedPointsMask)) {
-        excludedPoints += 1;
-        return;
-      }
-      if ((focusVolume && !this.pointInsideVolume(point, focusVolume)) || (focusMask && !pointRegionMaskHas(focusMask, pointId))) {
-        outsideFocusPoints += 1;
-        return;
-      }
-      activePoints.push({ pointId, world: point.toArray() as Vec3 });
-      minimum.min(point);
-      maximum.max(point);
-    });
-    if (activePoints.length === 0) {
-      throw new Error(
-        focusVolume
-          ? "The drone focus contains no active cloud points."
-          : "Point exclusions remove the entire cloud; restore at least one region before evaluating fit.",
-      );
-    }
-
-    const sampleCount = Math.min(
-      activePoints.length,
-      Math.max(1, Math.floor(limit)),
-    );
-    const supportCount = Math.min(
-      activePoints.length,
-      Math.max(sampleCount, 100_000),
-    );
-    const span = maximum.clone().sub(minimum);
-    const longestSpan = Math.max(span.x, span.y, span.z, 1e-12);
-    const gridResolution = 32;
-    const cellsPerAxis = [
-      Math.max(1, Math.round(gridResolution * span.x / longestSpan)),
-      Math.max(1, Math.round(gridResolution * span.y / longestSpan)),
-      Math.max(1, Math.round(gridResolution * span.z / longestSpan)),
-    ] as const;
-    const cellKey = (candidate: Vector3): number => {
-      const coordinates = [candidate.x, candidate.y, candidate.z];
-      const minima = [minimum.x, minimum.y, minimum.z];
-      const spans = [span.x, span.y, span.z];
-      const indices = coordinates.map((coordinate, axis) =>
-        spans[axis]! <= 1e-12
-          ? 0
-          : Math.min(
-              cellsPerAxis[axis]! - 1,
-              Math.floor(
-                ((coordinate - minima[axis]!) / spans[axis]!) *
-                  cellsPerAxis[axis]!,
-              ),
-            ),
-      );
-      return (
-        indices[0]! +
-        indices[1]! * gridResolution +
-        indices[2]! * gridResolution * gridResolution
-      );
-    };
-    interface SamplingCell {
-      key: number;
-      count: number;
-      quota: number;
-      seen: number;
-      taken: number;
-    }
-    const cells = new Map<number, SamplingCell>();
-    const point = new Vector3();
-    for (const active of activePoints) {
-      point.fromArray(active.world);
-      const key = cellKey(point);
-      const cell = cells.get(key) ?? {
-        key,
-        count: 0,
-        quota: 0,
-        seen: 0,
-        taken: 0,
-      };
-      cell.count += 1;
-      cells.set(key, cell);
-    }
-    let remaining = sampleCount;
-    let eligible = [...cells.values()].sort(
-      (left, right) => left.key - right.key,
-    );
-    while (remaining > 0 && eligible.length > 0) {
-      const share = Math.max(1, Math.floor(remaining / eligible.length));
-      const next: SamplingCell[] = [];
-      for (const cell of eligible) {
-        if (remaining === 0) {
-          break;
-        }
-        const available = cell.count - cell.quota;
-        const allocation = Math.min(share, available, remaining);
-        cell.quota += allocation;
-        remaining -= allocation;
-        if (cell.quota < cell.count) {
-          next.push(cell);
-        }
-      }
-      eligible = next;
-    }
-    const points: Vec3[] = [];
-    const supportPoints: Vec3[] = [];
-    const sourceIndices: number[] = [];
-    let activeOffset = 0;
-    for (const active of activePoints) {
-      point.fromArray(active.world);
-      activeOffset += 1;
-      const expectedSupportPoints = Math.floor(
-        activeOffset * supportCount / activePoints.length,
-      );
-      if (expectedSupportPoints > supportPoints.length) {
-        supportPoints.push(point.toArray() as Vec3);
-      }
-      const cell = cells.get(cellKey(point))!;
-      cell.seen += 1;
-      const expectedTaken = Math.floor(
-        cell.seen * cell.quota / cell.count,
-      );
-      if (expectedTaken <= cell.taken) {
-        continue;
-      }
-      cell.taken += 1;
-      points.push(point.toArray() as Vec3);
-      sourceIndices.push(active.pointId);
-    }
-    return {
-      points,
-      supportPoints,
-      supportMesh,
-      sourceIndices,
-      totalPoints: residentPointCount,
-      samplingStrategy: "voxel-balanced",
-      occupiedCells: cells.size,
-      activePoints: activePoints.length,
-      excludedPoints,
-      outsideFocusPoints: focusVolume ? outsideFocusPoints : undefined,
-      exclusionRegions: exclusions.map((region) => ({
-        id: region.id,
-        pointCount: region.sourcePointCount,
-        reason: region.reason ?? "No reason recorded",
-      })),
-    };
-  }
-
   private pointInsideRegion(
     point: Vector3,
     region: PointRegionState,
@@ -4185,6 +3977,7 @@ export class CadgroundViewer {
 
   private applyPointExclusionColors(
     regions: PointRegionState[],
+    added?: Points,
   ): void {
     if (!this.pointCloudMaterial || !this.hasPointCloud()) {
       return;
@@ -4193,6 +3986,9 @@ export class CadgroundViewer {
       (region) => region.mode === "exclude",
     );
     if (exclusions.length === 0) {
+      if (added) {
+        return;
+      }
       this.restorePointColors();
       return;
     }
@@ -4204,14 +4000,14 @@ export class CadgroundViewer {
         reason,
       })),
     )}`;
-    if (this.pointColorMode === mode) {
+    if (!added && this.pointColorMode === mode) {
       return;
     }
 
     const excludedMask = this.excludedSourcePoints(regions);
     const active = new Color(0x176584);
     const excluded = new Color(0xb9c1c5);
-    for (const cloud of this.pointCloudObjects()) {
+    for (const cloud of added ? [added] : this.pointCloudObjects()) {
       const positions = cloud.geometry.getAttribute("position");
       const original = this.originalColorsForPoint(cloud);
       const colors = original
@@ -4231,65 +4027,6 @@ export class CadgroundViewer {
           colors[index * 3 + 2] = color.b;
         }
       }
-      cloud.geometry.setAttribute(
-        "color",
-        new Float32BufferAttribute(colors, 3),
-      );
-    }
-    this.pointCloudMaterial.vertexColors = true;
-    this.pointCloudMaterial.color.set(0xffffff);
-    this.pointCloudMaterial.needsUpdate = true;
-    this.pointColorMode = mode;
-  }
-
-  private applyPointResidualColors(analysis: FitAnalysis): void {
-    if (!this.pointCloudMaterial || !this.hasPointCloud()) {
-      return;
-    }
-    const mode = `fit:${analysis.result.evaluatedAt}:${analysis.result.modelRevision}`;
-    if (this.pointColorMode === mode) {
-      return;
-    }
-    const unmeasured = new Color(0x9baab2);
-    const colorArrays = new Map<Points, Float32Array>();
-    for (const cloud of this.pointCloudObjects()) {
-      const pointCount = cloud.geometry.getAttribute("position").count;
-      const colors = new Float32Array(pointCount * 3);
-      for (let index = 0; index < pointCount; index += 1) {
-        colors[index * 3] = unmeasured.r;
-        colors[index * 3 + 1] = unmeasured.g;
-        colors[index * 3 + 2] = unmeasured.b;
-      }
-      colorArrays.set(cloud, colors);
-    }
-    const tolerance = analysis.result.tolerance;
-    const good = new Color(0x35a66f);
-    const warning = new Color(0xe0a128);
-    const bad = new Color(0xd64c45);
-    for (
-      let sample = 0;
-      sample < analysis.cloudSourceIndices.length;
-      sample += 1
-    ) {
-      const sourceIndex = analysis.cloudSourceIndices[sample]!;
-      const resolved = this.resolvePointCloudPoint(sourceIndex);
-      if (!resolved) {
-        continue;
-      }
-      const residual = analysis.cloudResiduals[sample]!;
-      const ratio = residual / tolerance;
-      const color =
-        ratio <= 0.5
-          ? good.clone().lerp(warning, ratio / 0.5)
-          : warning
-              .clone()
-              .lerp(bad, clamp((ratio - 0.5) / 1.5, 0, 1));
-      const colors = colorArrays.get(resolved.point)!;
-      colors[resolved.localIndex * 3] = color.r;
-      colors[resolved.localIndex * 3 + 1] = color.g;
-      colors[resolved.localIndex * 3 + 2] = color.b;
-    }
-    for (const [cloud, colors] of colorArrays) {
       cloud.geometry.setAttribute(
         "color",
         new Float32BufferAttribute(colors, 3),
@@ -4327,33 +4064,6 @@ export class CadgroundViewer {
       return false;
     }
     return this.componentIdsForObject(selectedObject.id).includes(id);
-  }
-
-  private entityFitColor(
-    id: string,
-    fallback: number | string,
-  ): number | string {
-    if (
-      !this.latestSnapshot.visibility.residualHeatmap ||
-      !this.latestSnapshot.fitEvaluation
-    ) {
-      return fallback;
-    }
-    const entity = this.latestSnapshot.fitEvaluation.entities.find(
-      (candidate) => candidate.id === id,
-    );
-    if (!entity || entity.cadToCloud.count === 0) {
-      return 0x9baab2;
-    }
-    const ratio =
-      entity.cadToCloud.p95 / this.latestSnapshot.fitEvaluation.tolerance;
-    if (ratio <= 0.5) {
-      return 0x35a66f;
-    }
-    if (ratio <= 1) {
-      return 0xe0a128;
-    }
-    return 0xd64c45;
   }
 
   private resize(): void {
@@ -4764,7 +4474,7 @@ export class CadgroundViewer {
       );
     }
 
-    const pointMaterial = this.pointCloudMaterial;
+    const pointMaterial = this.heatmapMaterial ?? this.pointCloudMaterial;
     const pointSize = pointMaterial.size;
     const rgba = this.renderPointIdPass(
       camera,
@@ -4889,11 +4599,13 @@ export class CadgroundViewer {
     perspectiveProjection: boolean,
     focus?: DroneFocusState,
   ): RawShaderMaterial {
+    const filter = this.heatmapMaterial && this.heatmap?.outsideOnly.value;
     return new RawShaderMaterial({
       glslVersion: GLSL3,
       uniforms: {
+        fitTolerance: { value: this.heatmap?.tolerance.value ?? 0 },
         pointSize: {
-          value: this.pointCloudMaterial?.size ?? this.pointCloudBaseSize,
+          value: (this.heatmapMaterial ?? this.pointCloudMaterial)?.size ?? this.pointCloudBaseSize,
         },
         viewportScale: { value: height / 2 },
         perspectiveProjection: { value: perspectiveProjection },
@@ -4932,6 +4644,7 @@ export class CadgroundViewer {
 
         in vec3 position;
         in uint point_id;
+        ${filter ? "in float fitDistance; uniform float fitTolerance;" : ""}
         uniform mat4 modelMatrix;
         uniform mat4 viewMatrix;
         uniform mat4 projectionMatrix;
@@ -4958,7 +4671,7 @@ export class CadgroundViewer {
             useFocus &&
             any(greaterThan(abs(focusLocal), focusHalfExtents));
           vec4 cameraPosition = viewMatrix * worldPosition;
-          if (outsideFocus || cameraPosition.z >= -0.0001) {
+          if (outsideFocus || cameraPosition.z >= -0.0001 ${filter ? "|| fitDistance <= fitTolerance" : ""}) {
             pointId = 0u;
             gl_PointSize = 0.0;
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -5023,7 +4736,9 @@ export class CadgroundViewer {
     );
     const idScene = new Scene();
     const occluders = this.regionPickMeshes().map(entry => createRegionIdMesh(entry, () => [0,0,0,0], this.regionFocusPlanes(focus?.volume), height));
-    idScene.add(...occluders);
+    for (const mesh of occluders) {
+      idScene.add(mesh);
+    }
     for (const cloud of clouds) {
       const points = new Points(cloud.geometry, material);
       points.frustumCulled = false;
@@ -5601,23 +5316,7 @@ export class CadgroundViewer {
             this.latestSnapshot.objects.map(({ id }) => id),
         ),
         visibility: structuredClone(this.latestSnapshot.visibility),
-        fitEvaluation: this.latestSnapshot.fitEvaluation
-          ? {
-              evaluatedAt:
-                this.latestSnapshot.fitEvaluation.evaluatedAt,
-              modelRevision:
-                this.latestSnapshot.fitEvaluation.modelRevision,
-              targetGeometrySignatures: structuredClone(
-                this.latestSnapshot.fitEvaluation
-                  .targetGeometrySignatures,
-              ),
-              accepted: this.latestSnapshot.fitEvaluation.accepted,
-              tolerance: this.latestSnapshot.fitEvaluation.tolerance,
-              focus: this.latestSnapshot.fitEvaluation.focus
-                ? structuredClone(this.latestSnapshot.fitEvaluation.focus)
-                : undefined,
-            }
-          : undefined,
+        ...this.captureFitState(),
         visibleObjects,
         annotationLegend: options.annotate
           ? visibleObjects.map(({ label, id }) => ({ label, id }))

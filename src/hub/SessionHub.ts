@@ -5944,6 +5944,8 @@ export class SessionHub {
           sharedSceneSampleMatch[1] as BrowserSceneDocument["source"]["kind"],
           decodeURIComponent(sharedSceneSampleMatch[2]),
         );
+        const sampling = new AbortController();
+        response.once("close", () => sampling.abort());
         const sample = await this.sampleCopcPoints(
           located.source,
           located.storageId,
@@ -5957,6 +5959,7 @@ export class SessionHub {
           },
           body.sampleLimit,
           body.supportLimit,
+          sampling.signal,
         );
         this.sendJson(response, 200, { ok: true, sample });
         return;
@@ -7381,6 +7384,7 @@ export class SessionHub {
     query: CopcPointQuery,
     sampleLimit: number,
     supportLimit: number,
+    signal: AbortSignal,
   ) {
     const cloud = this.sharedClouds.get(storageId);
     const conversion = this.sharedConversions.get(storageId)?.manifest;
@@ -7395,6 +7399,7 @@ export class SessionHub {
       query,
       sampleLimit,
       supportLimit,
+      signal,
     );
   }
 

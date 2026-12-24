@@ -2,6 +2,8 @@ import type { PointRegionPatch, RegionSelection } from "../core/types";
 import { regionElements, regionMembershipCounts, regionMaskCount, meshTopologyKey, regionVolumeExclusions, validateRegionMembership } from "../geometry/regionMembership";
 import { regionHitKey, type RegionHit, type RegionBrushTargets } from "../viewer/regionPicking";
 import { sourceTopologyKey } from "../geometry/sourceGeometry";
+import { mm as millimetres } from "../fit/heatmap";
+import { heatmapPanel, renderHeatmapPanel } from "./heatmapPanel";
 import { documentationLink } from "./documentationLink";
 import brandMark from "../design-system/assets/cadground-mark.svg";
 import { meshGeometryBounds, unionGeometryBounds } from "../geometry/bounds";
@@ -38,6 +40,7 @@ import type {
   CoordinateConvention,
   FitEvaluationOptions,
   FitEvaluationResult,
+  FitFocusScope,
   ImportedModelAnchor,
   ImportedModelUnit,
   MeshGeometryAsset,
@@ -87,7 +90,7 @@ import type {
 import type {
   IndexedMeshExtractionStatistics,
 } from "../reconstruction/extractIndexedMesh";
-import type { PointCloudSample } from "../fit/evaluateFit";
+import { DEFAULT_TOLERANCE, type PointCloudSample } from "../fit/evaluateFit";
 import {
   isUsableBoundingBox,
   orientedBoundingBoxFromPoints,
@@ -384,6 +387,12 @@ export class CadgroundApp {
   private lastRegionInspectorState = "";
   private lastObjectInspectorState = "";
   private lastSceneObjectEditorState = "";
+  private beforeHeatmap?: SceneVisibilityState;
+  private beforeIsolation?: SceneVisibilityState;
+  private savedHeatmapKey = "";
+  private heatmapError?: string;
+  private copcFitSample?: { key: string; cloud: PointCloudSample };
+  private lastScanLayers = { pointCloud: true, sourceMesh: false };
   private poissonRunning = false;
   private noticeTimer?: number;
   private pointCloud!: PointCloudSummary;
@@ -562,21 +571,21 @@ export class CadgroundApp {
                 role="menuitemcheckbox"
                 aria-checked="false"
                 data-menu-target="view-mesh"
-              ><span>Mesh</span></button>
+              ><span>Textured mesh</span></button>
               <button
                 class="application-menu-item"
                 type="button"
                 role="menuitemcheckbox"
                 aria-checked="true"
                 data-menu-target="view-points"
-              ><span>Points</span></button>
+              ><span>Point cloud</span></button>
               <button
                 class="application-menu-item"
                 type="button"
                 role="menuitemcheckbox"
                 aria-checked="false"
                 data-menu-target="view-cad"
-              ><span>CAD</span></button>
+              ><span>Model</span></button>
               <div class="application-menu-separator" role="separator"></div>
               <button
                 class="application-menu-item"
@@ -584,7 +593,7 @@ export class CadgroundApp {
                 role="menuitemcheckbox"
                 aria-checked="false"
                 data-menu-target="toggle-residuals"
-              ><span>Residuals</span></button>
+              ><span>Heatmap</span></button>
               <button
                 class="application-menu-item"
                 type="button"
@@ -987,37 +996,23 @@ export class CadgroundApp {
             <div id="main-viewport" class="main-viewport">
               <canvas
                 id="main-canvas"
-                aria-label="Interactive overview of the point cloud, CAD shapes, and drone camera. Left-drag to look, use W A S D to fly, Space to rise, and Control to descend."
+                aria-label="Interactive overview of the scan, model, and drone camera. Left-drag to look, use W A S D to fly, Space to rise, and Control to descend."
               ></canvas>
               ${this.startScreen ? `<div id="project-launcher-host" class="project-launcher-host"></div>` : ""}
+              <div class="viewport-controls">
               <div class="layer-controls" aria-label="Scene and navigation controls">
-                <button
-                  id="view-mesh"
-                  type="button"
-                  aria-pressed="false"
-                  title="Show or hide the original textured GLB surface"
-                >
-                  <span aria-hidden="true">▰</span> Mesh
-                </button>
-                <button
-                  id="view-points"
-                  type="button"
-                  aria-pressed="true"
-                  title="Show or hide point-cloud samples or GLB mesh vertices"
-                >
-                  <span aria-hidden="true">●</span> Points
-                </button>
-                <button
-                  id="view-cad"
-                  type="button"
-                  aria-pressed="false"
-                  title="Show or hide reconstructed CAD"
-                >
-                  <span aria-hidden="true">◆</span> CAD
+                <div class="scan-control">
+                  <button id="view-scan" type="button" aria-pressed="true" title="Show or hide the scan">
+                    <span aria-hidden="true">●</span> Scan
+                  </button>
+                  <button id="scan-options" type="button" aria-label="Scan layers" aria-expanded="false" aria-controls="scan-layers" title="Choose scan layers">▾</button>
+                </div>
+                <button id="view-cad" type="button" aria-pressed="false" title="Show or hide the reconstructed model">
+                  <span aria-hidden="true">◆</span> Model
                 </button>
                 <span class="layer-controls-divider" aria-hidden="true"></span>
-                <button id="toggle-residuals" type="button" aria-pressed="false">
-                  <span aria-hidden="true">◐</span> Residuals
+                <button id="toggle-residuals" type="button" aria-pressed="false" aria-controls="heatmap-panel" title="Measure distances between the scan and the model">
+                  <span aria-hidden="true">◐</span> Heatmap
                 </button>
                 <button
                   id="toggle-surface-evidence"
@@ -1031,7 +1026,7 @@ export class CadgroundApp {
                   id="start-region-brush"
                   type="button"
                   aria-pressed="false"
-                  title="Mark points, mesh faces and CAD components"
+                  title="Mark points, mesh faces and model components"
                 >
                   <span aria-hidden="true">◌</span> Mark region
                 </button>
@@ -1055,6 +1050,15 @@ export class CadgroundApp {
                 >
                   <span aria-hidden="true">⌖</span> Walk
                 </button>
+              </div>
+              <fieldset id="scan-layers" class="viewport-panel" hidden>
+                <legend class="visually-hidden">Scan layers</legend>
+                <label><input id="view-points" type="checkbox" checked aria-describedby="scan-points-hint" /> Point cloud</label>
+                <small id="scan-points-hint" hidden>No point cloud in this scene.</small>
+                <label><input id="view-mesh" type="checkbox" aria-describedby="scan-mesh-hint" /> Textured mesh</label>
+                <small id="scan-mesh-hint" hidden>No textured mesh in this scan.</small>
+              </fieldset>
+              ${heatmapPanel}
               </div>
               <div class="stage-overlay stage-overlay-top">
                 <span id="cloud-name">Demo sphere + pedestal</span>
@@ -1084,6 +1088,7 @@ export class CadgroundApp {
                   <span aria-hidden="true"></span>
                   Point <strong id="point-pick-id"></strong>
                 </span>
+                <strong id="point-deviation" hidden></strong>
                 <span class="point-pick-units">CADground coordinates · m</span>
                 <dl>
                   <div><dt>X</dt><dd id="point-pick-x"></dd></div>
@@ -1344,7 +1349,7 @@ export class CadgroundApp {
                     id="clear-cad"
                     class="quiet-button danger-button"
                     type="button"
-                    title="Clear CAD, regions, residuals, pictures, and the agent trace for this point cloud"
+                    title="Clear the model, regions, heatmap, pictures, and the agent trace for this point cloud"
                   >Reset scene</button>
                 </div>
               </div>
@@ -1352,13 +1357,13 @@ export class CadgroundApp {
               <div class="fit-block">
                 <div class="control-label">Fit quality ${documentationLink("review.html#fit-results", "Check geometry against the scan")}</div>
                 <div class="fit-controls">
-                  <label>Engineering tolerance (m)
-                    <input id="fit-tolerance" type="number" min="0.0001" step="0.01" placeholder="0.03 default" />
+                  <label>Tolerance (mm)
+                    <input id="fit-tolerance" type="number" min="0.1" step="any" placeholder="30 default" />
                   </label>
                   <button id="evaluate-fit" type="button">Evaluate fit</button>
                 </div>
                 <p id="fit-summary" class="fit-summary">
-                  Add CAD geometry, then calculate geometric and spatial fit.
+                  Add model geometry, then evaluate the fit.
                 </p>
               </div>
 
@@ -1908,23 +1913,101 @@ export class CadgroundApp {
     this.element("#fit-scene").addEventListener("click", () => {
       this.viewer.fitScene();
     });
-    this.element("#view-mesh").addEventListener("click", () => {
-      const visible = this.engine.snapshot().visibility.sourceMesh === true;
-      this.engine.setVisibility({ sourceMesh: !visible });
+    const options = this.element("#scan-options");
+    const layers = this.element("#scan-layers");
+    const closeLayers = () => {
+      options.setAttribute("aria-expanded", "false");
+      layers.hidden = true;
+    };
+    options.addEventListener("click", () => {
+      layers.hidden = !layers.hidden;
+      options.setAttribute("aria-expanded", String(!layers.hidden));
     });
-    this.element("#view-points").addEventListener("click", () => {
-      const { pointCloud } = this.engine.snapshot().visibility;
-      this.engine.setVisibility({ pointCloud: !pointCloud });
+    this.root.addEventListener("click", (event) => {
+      if (event.target instanceof Element && !event.target.closest("#scan-layers, .scan-control")) {
+        closeLayers();
+      }
     });
+    this.root.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !layers.hidden) {
+        closeLayers();
+        options.focus();
+      }
+    });
+    this.element("#view-scan").addEventListener("click", () => {
+      const { pointCloud, sourceMesh } = this.engine.snapshot().visibility;
+      if (pointCloud || sourceMesh) {
+        this.changeLayer({ pointCloud: false, sourceMesh: false });
+        return;
+      }
+      const mesh = this.viewer.hasSourceMesh();
+      const points = this.viewer.getPointCloudPointCount() > 0;
+      this.changeLayer({
+        pointCloud: points && (this.lastScanLayers.pointCloud || !mesh),
+        sourceMesh: mesh && (this.lastScanLayers.sourceMesh || !points),
+      });
+    });
+    for (const [id, key] of [["view-points", "pointCloud"], ["view-mesh", "sourceMesh"]] as const) {
+      const input = this.element<HTMLInputElement>(`#${id}`);
+      input.addEventListener("change", () => {
+        this.changeLayer({ [key]: input.checked });
+      });
+    }
     this.element("#view-cad").addEventListener("click", () => {
       const { cad } = this.engine.snapshot().visibility;
-      this.engine.setVisibility({ cad: !cad });
+      this.changeLayer({ cad: !cad });
     });
     this.element("#toggle-residuals").addEventListener("click", () => {
-      const { residualHeatmap } = this.engine.snapshot().visibility;
-      this.engine.setVisibility({
-        residualHeatmap: !residualHeatmap,
+      if (!this.element("#heatmap-panel").hidden) {
+        this.closeHeatmap();
+        return;
+      }
+      const drone = this.engine.getDrone();
+      this.openHeatmap(drone.focus ? { droneId: drone.id, ...drone.focus } : undefined);
+    });
+    this.element("#heatmap-close").addEventListener("click", () => this.closeHeatmap());
+    this.element("#heatmap-retry").addEventListener("click", () => {
+      const drone = this.engine.getDrone();
+      this.openHeatmap(drone.focus && this.element<HTMLInputElement>("#heatmap-focus").checked
+        ? { droneId: drone.id, ...drone.focus } : undefined);
+    });
+    this.element("#heatmap-focus").addEventListener("change", () => this.element("#heatmap-retry").click());
+    const mm = this.element<HTMLInputElement>("#heatmap-mm");
+    const applyTolerance = () => {
+      if (!mm.reportValidity()) {
+        return;
+      }
+      const fit = this.viewer.heatmap;
+      if (fit) {
+        fit.tolerance.value = mm.valueAsNumber / 1000;
+        this.viewer.updateHeatmapDisplay();
+      }
+    };
+    mm.addEventListener("change", applyTolerance);
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>("[data-mm]")) {
+      button.addEventListener("click", () => {
+        mm.value = button.dataset.mm!;
+        applyTolerance();
       });
+    }
+    this.element("#heatmap-outliers").addEventListener("change", () => {
+      const fit = this.viewer.heatmap!;
+      fit.outsideOnly.value = this.element<HTMLInputElement>("#heatmap-outliers").checked;
+      if (fit.outsideOnly.value) {
+        this.beforeIsolation = this.engine.snapshot().visibility;
+        this.engine.setVisibility({ sourceMesh: false, pointCloud: !fit.onModel, cad: fit.onModel });
+      } else if (this.beforeIsolation) {
+        this.engine.setVisibility(this.beforeIsolation);
+        this.beforeIsolation = undefined;
+      }
+      this.viewer.updateHeatmapDisplay();
+    });
+    this.element("#heatmap-model").addEventListener("change", () => {
+      const fit = this.viewer.heatmap!;
+      fit.onModel = this.element<HTMLInputElement>("#heatmap-model").checked;
+      this.beforeIsolation = undefined;
+      this.engine.setVisibility({ pointCloud: !fit.onModel, sourceMesh: false, cad: fit.onModel });
+      this.viewer.updateHeatmapDisplay();
     });
     this.element("#toggle-surface-evidence").addEventListener("click", () => {
       const visible = !this.viewer.getSurfaceEvidenceVisible();
@@ -1952,14 +2035,18 @@ export class CadgroundApp {
     });
     this.element("#evaluate-fit").addEventListener("click", async () => {
       const input = this.element<HTMLInputElement>("#fit-tolerance");
+      if (!input.reportValidity()) {
+        return;
+      }
       const tolerance = input.value.trim()
-        ? Number(input.value)
+        ? Number(input.value) / 1000
         : undefined;
       try {
         const selectedDrone = this.engine.getDrone();
-        const result = await this.evaluateFit(
+        const result = await this.runFit(
           { tolerance, showHeatmap: true },
-          selectedDrone.focus ? selectedDrone.id : undefined,
+          selectedDrone.focus ? { droneId: selectedDrone.id, ...selectedDrone.focus } : undefined,
+          "inspector",
         );
         this.showNotice(
           result.accepted
@@ -2539,9 +2626,9 @@ export class CadgroundApp {
         ) {
           item.disabled = target.disabled;
         }
-        const checked =
-          target.getAttribute("aria-pressed") ??
-          target.getAttribute("aria-expanded");
+        const checked = target instanceof HTMLInputElement
+          ? String(target.checked)
+          : target.getAttribute("aria-pressed") ?? target.getAttribute("aria-expanded");
         if (checked !== null) {
           item.setAttribute("aria-checked", checked);
         }
@@ -2679,8 +2766,8 @@ export class CadgroundApp {
             `center [${selectedDrone.focus.volume.center.join(", ")}] · ` +
             `half extents [${selectedDrone.focus.volume.halfExtents.join(", ")}]` +
             (selectedDrone.focus.objectIds
-              ? ` · ${selectedDrone.focus.objectIds.length} CAD scope`
-              : " · all intersecting CAD")
+              ? ` · ${selectedDrone.focus.objectIds.length} model scope`
+              : " · all intersecting model components")
         : "Full scene",
     );
 
@@ -2690,28 +2777,9 @@ export class CadgroundApp {
     this.setText("#camera-fx", this.format(forward[0]));
     this.setText("#camera-fy", this.format(forward[1]));
     this.setText("#camera-fz", this.format(forward[2]));
-    const sourceMeshVisible = snapshot.visibility.sourceMesh === true;
-    const pointsVisible = snapshot.visibility.pointCloud;
-    const cadVisible = snapshot.visibility.cad;
-    const sourceMeshAvailable = this.viewer.hasSourceMesh();
-    this.element<HTMLButtonElement>("#view-mesh").disabled =
-      !sourceMeshAvailable;
-    this.renderLayerButton(
-      "#view-mesh",
-      sourceMeshVisible,
-    );
-    this.renderLayerButton(
-      "#view-points",
-      pointsVisible,
-    );
-    this.renderLayerButton(
-      "#view-cad",
-      cadVisible,
-    );
-    this.renderLayerButton(
-      "#toggle-residuals",
-      snapshot.visibility.residualHeatmap,
-    );
+    this.syncHeatmap(snapshot);
+    this.renderLayers(snapshot);
+    const { pointCloud: pointsVisible, sourceMesh: sourceMeshVisible } = snapshot.visibility;
     this.renderLayerButton(
       "#toggle-surface-evidence",
       this.viewer.getSurfaceEvidenceVisible(),
@@ -2731,13 +2799,13 @@ export class CadgroundApp {
       dronePov
         ? "Following the agent drone. Click or drag in the view, scroll, or select Walk or Orbit to navigate independently."
         : navigationMode === "walk"
-          ? "Interactive overview of the point cloud, CAD shapes, and drone camera. Left-drag to look, use W A S D to fly, Space to rise, and Control to descend."
-          : "Interactive overview of the point cloud, CAD shapes, and drone camera. Drag to orbit around a fixed point.";
+          ? "Interactive overview of the scan, model, and drone camera. Left-drag to look, use W A S D to fly, Space to rise, and Control to descend."
+          : "Interactive overview of the scan, model, and drone camera. Drag to orbit around a fixed point.";
     const interactionHint = pointsVisible
       ? "click a point for coordinates"
       : sourceMeshVisible
-        ? "textured source mesh · switch to Points for exact vertices"
-        : "reconstructed CAD view";
+        ? "textured mesh · enable Point cloud for exact vertices"
+        : "reconstructed model";
     this.setText(
       "#viewport-help",
       dronePov
@@ -3970,6 +4038,173 @@ export class CadgroundApp {
     }
   }
 
+  private changeLayer(patch: Partial<SceneVisibilityState>): void {
+    this.beforeHeatmap = undefined;
+    this.beforeIsolation = undefined;
+    const fit = this.viewer.heatmap;
+    if (fit?.active && (fit.onModel ? patch.cad === false : patch.pointCloud === false)) {
+      patch.residualHeatmap = false;
+    }
+    this.engine.setVisibility(patch);
+  }
+
+  private renderLayers(snapshot: CadgroundSnapshot): void {
+    const { pointCloud: pointsVisible, sourceMesh: sourceMeshVisible, cad: cadVisible } = snapshot.visibility;
+    const fit = this.viewer.heatmap;
+    const mesh = this.element<HTMLInputElement>("#view-mesh");
+    mesh.disabled = !this.viewer.hasSourceMesh();
+    mesh.checked = !mesh.disabled && sourceMeshVisible === true;
+    this.element("#scan-mesh-hint").hidden = !mesh.disabled;
+    const points = this.element<HTMLInputElement>("#view-points");
+    points.disabled = this.viewer.getPointCloudPointCount() === 0;
+    points.checked = !points.disabled && pointsVisible;
+    this.element("#scan-points-hint").hidden = !points.disabled;
+    this.element<HTMLButtonElement>("#view-scan").disabled = points.disabled && mesh.disabled;
+    this.renderLayerButton("#view-scan", points.checked || mesh.checked);
+    if (points.checked || mesh.checked) {
+      this.lastScanLayers = { pointCloud: points.checked, sourceMesh: mesh.checked };
+    }
+    this.renderLayerButton(
+      "#view-cad",
+      cadVisible,
+    );
+    this.renderLayerButton(
+      "#toggle-residuals",
+      fit?.active === true,
+    );
+  }
+
+  private syncHeatmap(snapshot: CadgroundSnapshot): void {
+    const { residualHeatmap, pointCloud, cad } = snapshot.visibility;
+    const panel = this.element("#heatmap-panel");
+    const fit = this.viewer.heatmap;
+    const drone = snapshot.drones?.find(item => item.id === snapshot.selectedDroneId);
+    this.element("#heatmap-focus-label").hidden = !drone?.focus;
+    const saved = snapshot.fitEvaluation;
+    const newEvaluation = saved && saved.evaluatedAt !== this.savedHeatmapKey;
+    this.savedHeatmapKey = saved?.evaluatedAt ?? "";
+    if (!fit && !panel.hidden && !this.heatmapError) {
+      this.heatmapError = "Model, scan or focus changed. Recalculate to see current distances.";
+      this.renderHeatmap();
+      if (residualHeatmap) {
+        queueMicrotask(() => {
+          if (!this.viewer.heatmap) {
+            this.engine.setVisibility({ residualHeatmap: false });
+          }
+        });
+      }
+      return;
+    }
+    if (!residualHeatmap) {
+      if (fit?.active) {
+        panel.hidden = true;
+        fit.active = false;
+        this.viewer.updateHeatmapDisplay();
+        // Picture overrides temporarily change visibility and restore it in finally.
+        if (!this.suppressSessionPublish) {
+          this.beforeHeatmap = undefined;
+          if (!fit.analysis) {
+            this.viewer.resetHeatmap("Heatmap cancelled.");
+            this.showNotice("Heatmap cancelled.");
+          }
+        }
+      }
+      return;
+    }
+    if (!fit || fit.error || fit.analysis?.result.sampling.cadPoints === 0 ||
+        (newEvaluation && saved.evaluatedAt !== fit.analysis?.result.evaluatedAt)) {
+      this.openHeatmap(saved?.focus, { ...saved?.options, showHeatmap: true });
+      return;
+    }
+    if (!fit.active && !this.suppressSessionPublish) {
+      this.showHeatmap(fit.focus, fit.tolerance.value);
+      return;
+    }
+    if (!fit.active || (fit.onModel ? !cad : !pointCloud)) {
+      fit.active = true;
+      if (pointCloud !== cad) {
+        fit.onModel = cad;
+      }
+      panel.hidden = false;
+      this.element<HTMLInputElement>("#heatmap-model").checked = fit.onModel;
+      this.viewer.updateHeatmapDisplay();
+    }
+  }
+
+  private renderHeatmap(): void {
+    const panel = this.element("#heatmap-panel");
+    if (panel.hidden) {
+      return;
+    }
+    const fit = this.viewer.heatmap;
+    if (fit?.error && !this.heatmapError) {
+      this.heatmapError = fit.error;
+      this.engine.setVisibility({ residualHeatmap: false });
+    }
+    renderHeatmapPanel(panel, fit, this.heatmapError);
+    this.element<HTMLInputElement>("#heatmap-outliers").disabled = !fit?.active;
+    this.renderLayerButton("#toggle-residuals", fit?.active === true);
+    this.element<HTMLInputElement>("#heatmap-model").disabled = !fit?.analysis || !fit.active;
+  }
+
+  private closeHeatmap(): void {
+    this.element("#heatmap-panel").hidden = true;
+    const fit = this.viewer.heatmap;
+    if (fit?.active && fit.analysis && fit.completed < fit.total) {
+      this.showNotice("Heatmap colouring cancelled.");
+    }
+    this.engine.setVisibility({ ...this.beforeHeatmap, residualHeatmap: false });
+    this.beforeHeatmap = undefined;
+    this.beforeIsolation = undefined;
+  }
+
+  private openHeatmap(focus?: FitFocusScope, options?: FitEvaluationOptions): void {
+    const cached = this.viewer.heatmap;
+    const input = this.element<HTMLInputElement>("#heatmap-mm");
+    const currentOptions = options ?? { tolerance: input.checkValidity() ? input.valueAsNumber / 1000 : DEFAULT_TOLERANCE };
+    if (cached?.analysis?.result.sampling.cadPoints && !cached.error && !options && JSON.stringify(cached.focus) === JSON.stringify(focus)) {
+      this.showHeatmap(focus, currentOptions.tolerance ?? DEFAULT_TOLERANCE);
+      return;
+    }
+    void this.runFit(currentOptions, focus, "toolbar").catch(error => {
+      if (this.element("#heatmap-panel").hidden || this.viewer.heatmap?.active) {
+        return;
+      }
+      this.heatmapError = error.message;
+      this.engine.setVisibility({ residualHeatmap: false });
+      this.renderHeatmap();
+      this.renderLayers(this.engine.snapshot());
+    });
+  }
+
+  private showHeatmap(focus: FitFocusScope | undefined, tolerance: number): void {
+    this.heatmapError = undefined;
+    this.beforeIsolation = undefined;
+    this.element("#heatmap-panel").hidden = false;
+    this.element<HTMLInputElement>("#heatmap-focus").checked = Boolean(focus);
+    this.element("#heatmap-focus-label").hidden = !this.engine.getDrone().focus;
+    this.element<HTMLInputElement>("#heatmap-outliers").checked = false;
+    this.inputValue("#heatmap-mm", tolerance * 1000);
+    const snapshot = this.engine.snapshot();
+    const region = snapshot.regions.find(region => region.id === focus?.regionId);
+    const objects = focus?.objectIds?.map(id => snapshot.objects.find(object => object.id === id)?.name ?? id);
+    this.setText("#heatmap-scope", focus
+      ? `Focus · ${region?.name ?? focus.regionId ?? "custom bounds"} · ${objects?.join(", ") || "all intersecting components"}`
+      : "Whole scene · all eligible points and components");
+    const fit = this.viewer.heatmap!;
+    fit.tolerance.value = tolerance;
+    fit.active = true;
+    fit.onModel = snapshot.visibility.residualHeatmap && !snapshot.visibility.pointCloud && snapshot.visibility.cad;
+    this.element<HTMLInputElement>("#heatmap-model").checked = fit.onModel;
+    fit.outsideOnly.value = false;
+    if (!snapshot.visibility.residualHeatmap) {
+      this.beforeHeatmap ??= snapshot.visibility;
+      this.engine.setVisibility({ residualHeatmap: true, pointCloud: true, sourceMesh: false, cad: false });
+    }
+    this.viewer.updateHeatmapDisplay();
+    this.renderLayers(this.engine.snapshot());
+  }
+
   private renderLayerButton(selector: string, visible: boolean): void {
     const button = this.element<HTMLButtonElement>(selector);
     button.setAttribute("aria-pressed", String(visible));
@@ -3982,7 +4217,7 @@ export class CadgroundApp {
     summary.classList.toggle("is-failing", result?.accepted === false);
     if (!result) {
       summary.textContent =
-        "Add CAD geometry, then calculate geometric and spatial fit.";
+        "Add model geometry, then evaluate the fit.";
       return;
     }
     const fine = result.scales?.find(({ label }) => label === "fine");
@@ -3993,12 +4228,12 @@ export class CadgroundApp {
     summary.textContent =
       `${result.focus ? "Focused " : ""}${result.accepted ? "Pass" : "Partial"} · ` +
       `${((target?.cloudToCad.coverage ?? result.cloudToCad.coverage) * 100).toFixed(1)}% cloud and ` +
-      `${((target?.cadToCloud.coverage ?? result.cadToCloud.coverage) * 100).toFixed(1)}% CAD within ${result.tolerance} m` +
+      `${((target?.cadToCloud.coverage ?? result.cadToCloud.coverage) * 100).toFixed(1)}% model within ${millimetres(result.tolerance)} mm` +
       (cloudSpatial && cadSpatial
-        ? ` · spatial ${(cloudSpatial.coverage * 100).toFixed(1)}% cloud / ${(cadSpatial.coverage * 100).toFixed(1)}% CAD`
+        ? ` · spatial ${(cloudSpatial.coverage * 100).toFixed(1)}% cloud / ${(cadSpatial.coverage * 100).toFixed(1)}% model`
         : "") +
       (fine && coarse
-        ? ` · fine ${(fine.cloudToCad.coverage * 100).toFixed(1)}% @ ${fine.tolerance} m · coarse ${(coarse.cloudToCad.coverage * 100).toFixed(1)}% @ ${coarse.tolerance} m`
+        ? ` · fine ${(fine.cloudToCad.coverage * 100).toFixed(1)}% @ ${millimetres(fine.tolerance)} mm · coarse ${(coarse.cloudToCad.coverage * 100).toFixed(1)}% @ ${millimetres(coarse.tolerance)} mm`
         : "") +
       (result.sampling.excludedCloudPoints > 0
         ? ` · excluded ${result.sampling.excludedCloudPoints.toLocaleString()} points (${(result.sampling.excludedFraction * 100).toFixed(1)}%)`
@@ -5934,25 +6169,64 @@ export class CadgroundApp {
     options: FitEvaluationOptions = {},
     droneId?: string,
   ): Promise<FitEvaluationResult> {
-    if (!this.copcStream) {
-      return this.viewer.evaluateFit(options, droneId);
+    const drone = droneId ? this.engine.getDrone(droneId) : undefined;
+    return this.runFit(options, drone?.focus ? { droneId: drone.id, ...drone.focus } : undefined, "agent");
+  }
+
+  private async runFit(
+    options: FitEvaluationOptions,
+    focus: FitFocusScope | undefined,
+    source: "toolbar" | "inspector" | "agent",
+  ): Promise<FitEvaluationResult> {
+    const display = options.showHeatmap !== false;
+    this.heatmapError = undefined;
+    this.element("#heatmap-panel").hidden = !display;
+    if (!display) {
+      this.engine.setVisibility({ residualHeatmap: false });
     }
+    const fit = this.viewer.startFit(options, focus, this.copcStream
+      ? signal => this.sampleCopcForFit(options, focus, signal) : undefined, () => this.renderHeatmap(), source !== "agent");
+    if (display) {
+      this.showHeatmap(focus, options.tolerance ?? DEFAULT_TOLERANCE);
+    }
+    const { result } = await fit.result;
+    if (fit.active && fit.onModel) {
+      this.viewer.updateHeatmapDisplay();
+    }
+    if (result.sampling.cadPoints === 0 && display) {
+      this.viewer.resetHeatmap("No model geometry in this scope.");
+      this.heatmapError = "No model geometry in this scope. Add a component or change the focus.";
+      this.engine.setVisibility({ residualHeatmap: false });
+      this.renderHeatmap();
+      this.renderLayers(this.engine.snapshot());
+    }
+    if (source !== "toolbar") {
+      this.engine.setFitEvaluation(result);
+    }
+    return structuredClone(result);
+  }
+
+  private async sampleCopcForFit(options: FitEvaluationOptions, focus: FitFocusScope | undefined, signal: AbortSignal): Promise<PointCloudSample> {
     const snapshot = this.engine.snapshot();
     if (snapshot.regions.some(region => region.membership && region.membership.kind !== "volume" && (region.mode === "exclude" || (snapshot.drones ?? []).some(drone => drone.focus?.regionId === region.id)))) {
       throw new Error("Exact selection/exclusion fitting is not supported for progressive COPC.");
     }
-    const drone = droneId ? this.engine.getDrone(droneId) : undefined;
     const exclusions = regionVolumeExclusions(snapshot.regions).map(({ volume }) => structuredClone(volume));
     const sampleLimit = options.cloudSampleLimit ?? 30_000;
+    const key = JSON.stringify([this.copcStreamGeneration, focus?.volume, snapshot.regions, sampleLimit]);
+    if (this.copcFitSample?.key === key) {
+      return this.copcFitSample.cloud;
+    }
     const sampled = await this.requestCopcSample(
-      drone?.focus?.volume,
+      focus?.volume,
       exclusions,
       sampleLimit,
       Math.max(sampleLimit, 100_000),
+      signal,
     );
     if (sampled.points.length === 0) {
       throw new Error(
-        drone?.focus
+        focus
           ? "The drone focus contains no active cloud points."
           : "Point exclusions remove the entire cloud; restore at least one region before evaluating fit.",
       );
@@ -5965,7 +6239,7 @@ export class CadgroundApp {
       samplingStrategy: "provided",
       activePoints: sampled.eligiblePointCount,
       excludedPoints: sampled.excludedPointCount,
-      outsideFocusPoints: drone?.focus
+      outsideFocusPoints: focus
         ? sampled.sourcePointCount - sampled.insideScopePointCount
         : undefined,
       exclusionRegions: snapshot.regions
@@ -5976,7 +6250,9 @@ export class CadgroundApp {
           reason: region.reason ?? "No reason recorded",
         })),
     };
-    return this.viewer.evaluateFitWithSample(cloud, options, droneId);
+    signal.throwIfAborted();
+    this.copcFitSample = { key, cloud };
+    return cloud;
   }
 
   private async requestCopcSample(
@@ -5984,6 +6260,7 @@ export class CadgroundApp {
     exclusions: SpatialVolume[],
     sampleLimit: number,
     supportLimit: number,
+    signal?: AbortSignal,
   ): Promise<CopcPointSampleResponse> {
     if (!this.copcStream) {
       throw new Error("The active scene is not a progressive COPC source.");
@@ -5993,6 +6270,7 @@ export class CadgroundApp {
         `/geometry/samples/${this.sceneSource.kind}/${encodeURIComponent(this.sceneSource.id)}`,
       ),
       {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -8287,8 +8565,9 @@ export class CadgroundApp {
     }
     const tooltip = this.element("#object-hover-tooltip");
     this.setText("#object-hover-name", picked.name);
-    this.setText("#object-hover-component", picked.componentName ?? "");
-    this.element("#object-hover-component").hidden = !picked.componentName;
+    const detail = [picked.componentName, picked.deviation].filter(Boolean).join(" · ");
+    this.setText("#object-hover-component", detail);
+    this.element("#object-hover-component").hidden = !detail;
     tooltip.hidden = false;
     const bounds = this.element("#main-viewport").getBoundingClientRect();
     tooltip.style.left = `${Math.max(10, Math.min(clientX - bounds.left + 16, bounds.width - tooltip.offsetWidth - 10))}px`;
@@ -8311,6 +8590,8 @@ export class CadgroundApp {
       return undefined;
     }
 
+    this.element("#point-deviation").hidden = !picked.deviation;
+    this.setText("#point-deviation", picked.deviation ?? "");
     this.setText("#point-pick-id", picked.pointId.toLocaleString());
     this.setText("#point-pick-x", picked.worldPoint[0].toFixed(6));
     this.setText("#point-pick-y", picked.worldPoint[1].toFixed(6));

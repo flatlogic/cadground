@@ -327,6 +327,13 @@ export interface RenderedCameraCapture {
   objectGeometrySignatures?: Record<string, string>;
   visibility: SceneVisibilityState;
   fitEvaluation?: FitCaptureSummary;
+  heatmap?: {
+    onModel: boolean;
+    outsideOnly: boolean;
+    tolerance: number;
+    focus?: FitFocusScope;
+    pending: boolean;
+  };
   visibleObjects: VisibleObjectObservation[];
   annotationLegend?: Array<{
     label: string;

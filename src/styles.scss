@@ -1,4 +1,5 @@
 @use "./design-system/primitives" as ui;
+@use "./ui/heatmap";
 
 :root {
   font-size: 16px;
@@ -865,13 +866,16 @@ canvas {
   flex-wrap: wrap;
 }
 
-.layer-controls {
+.viewport-controls {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   top: 14px;
   right: 14px;
-  display: flex;
   max-width: calc(100% - 28px);
+}
+
+.layer-controls {
+  display: flex;
   flex-wrap: wrap;
   gap: 6px;
   padding: 5px;
@@ -2346,7 +2350,7 @@ details p {
     width: 100%;
   }
 
-  .layer-controls {
+  .viewport-controls {
     top: 58px;
     right: auto;
     left: 14px;
@@ -3215,11 +3219,13 @@ details p {
 }
 
 @media (max-width: 760px) {
-  .layer-controls {
+  .viewport-controls {
     top: 8px;
     left: 8px;
     right: 8px;
     max-width: calc(100% - 16px);
+  }
+  .layer-controls {
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: thin;

@@ -118,8 +118,7 @@ export const pointToVolumeLocal = (
   point: Vec3,
   volume: SpatialVolume,
 ): Vec3 => {
-  const center = spatialVolumeCenter(volume);
-  const axes = spatialVolumeAxes(volume);
+  const { center, axes } = volume;
   const offset: Vec3 = [
     point[0] - center[0],
     point[1] - center[1],
@@ -138,7 +137,7 @@ export const pointInsideSpatialVolume = (
   tolerance = 1e-9,
 ): boolean => {
   const local = pointToVolumeLocal(point, volume);
-  const extents = spatialVolumeHalfExtents(volume);
+  const extents = volume.halfExtents;
   return local.every(
     (coordinate, axis) =>
       Math.abs(coordinate) <= extents[axis]! + tolerance,

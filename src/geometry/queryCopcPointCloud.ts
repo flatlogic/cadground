@@ -141,6 +141,8 @@ const walkCopcPointCloud = async (
     scenePoint: Vec3,
     color: [number, number, number],
   ) => void,
+  includeColors = true,
+  signal?: AbortSignal,
 ): Promise<CopcWalkResult> => {
   const handle = await open(sourcePath, "r");
   const getter: Getter = async (begin, end) => {
@@ -214,7 +216,9 @@ const walkCopcPointCloud = async (
     let insideScopePointCount = 0;
     let eligiblePointCount = 0;
     let excludedPointCount = 0;
+    const noColor: Vec3 = [0, 0, 0];
     for (const record of records) {
+      signal?.throwIfAborted();
       if (queryBounds && !intersects(record.sceneBounds, queryBounds)) {
         continue;
       }
@@ -232,7 +236,7 @@ const walkCopcPointCloud = async (
         getter,
         document,
         record.node,
-        { include: ["X", "Y", "Z", "Red", "Green", "Blue", "Intensity"] },
+        { include: includeColors ? ["X", "Y", "Z", "Red", "Green", "Blue", "Intensity"] : ["X", "Y", "Z"] },
       );
       const x = view.getter("X");
       const y = view.getter("Y");
@@ -272,8 +276,12 @@ const walkCopcPointCloud = async (
           excludedPointCount += 1;
           continue;
         }
-        const shade = colorByte(intensity ? intensity(index) : 180);
         eligiblePointCount += 1;
+        if (!includeColors) {
+          visit(pointId, scenePoint, noColor);
+          continue;
+        }
+        const shade = colorByte(intensity ? intensity(index) : 180);
         visit(pointId, scenePoint, [
           red ? colorByte(red(index)) : shade,
           green ? colorByte(green(index)) : shade,
@@ -384,6 +392,7 @@ export const sampleCopcPointCloud = async (
   query: CopcPointQuery,
   sampleLimit: number,
   supportLimit: number,
+  signal?: AbortSignal,
 ): Promise<CopcPointSampleResult> => {
   if (!Number.isInteger(sampleLimit) || sampleLimit < 1) {
     throw new Error("COPC sample limit must be a positive integer.");
@@ -405,10 +414,12 @@ export const sampleCopcPointCloud = async (
     query,
     (pointId, point) => {
       seen += 1;
-      const entry = { pointId, point: [...point] as Vec3 };
+      const entry = { pointId, point };
       addToReservoir(sample, sampleLimit, seen, entry, random);
       addToReservoir(support, supportLimit, seen, entry, random);
     },
+    false,
+    signal,
   );
   sample.sort((left, right) => left.pointId - right.pointId);
   support.sort((left, right) => left.pointId - right.pointId);

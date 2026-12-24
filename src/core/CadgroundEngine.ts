@@ -1654,6 +1654,15 @@ export class CadgroundEngine {
       ...this.visibility,
       ...definedPatch,
     });
+    if (next.residualHeatmap && !next.pointCloud && !next.cad) {
+      // An explicit Heatmap request needs a target. Hiding the last target
+      // switches the overlay off, including for agent visibility commands.
+      if (patch.residualHeatmap && patch.pointCloud === undefined) {
+        next.pointCloud = true;
+      } else {
+        next.residualHeatmap = false;
+      }
+    }
     if (JSON.stringify(next) === JSON.stringify(this.visibility)) {
       return structuredClone(this.visibility);
     }
@@ -3435,6 +3444,7 @@ export class CadgroundEngine {
   private touchModel(): void {
     this.modelRevision += 1;
     this.fitEvaluation = undefined;
+    this.visibility.residualHeatmap = false;
   }
 
   private assertFinite(values: readonly number[]): void {

@@ -1,3 +1,4 @@
+import { shapeGeometryBounds, surfaceGeometryBounds } from "../geometry/bounds";
 import { meshFaceTriangles } from "../geometry/meshFaceTriangles";
 import { regionElements } from "../geometry/regionMembership";
 import { decodePointRegionMask, pointRegionMaskHas } from "../geometry/pointRegionMask";
@@ -53,6 +54,8 @@ export interface FitAnalysis {
   result: FitEvaluationResult;
   cloudResiduals: number[];
   cloudSourceIndices: number[];
+  cadSamples: CadSample[];
+  cadResiduals: number[];
 }
 
 interface CadSample {
@@ -82,7 +85,7 @@ interface NearestResult {
 
 const DEFAULT_CLOUD_SAMPLE_LIMIT = 30_000;
 const DEFAULT_CAD_SAMPLE_LIMIT = 30_000;
-const DEFAULT_TOLERANCE = 0.03;
+export const DEFAULT_TOLERANCE = 0.03;
 const DEFAULT_MIN_COVERAGE = 0.95;
 const DEFAULT_MIN_ENTITY_COVERAGE = 0.9;
 const DEFAULT_MIN_SPATIAL_COVERAGE = 0.9;
@@ -935,6 +938,7 @@ interface CadDistanceMatch extends ClosestPointResult {
 }
 
 interface AnalyticEntity {
+  bounds?: { min: Vec3; max: Vec3 };
   id: string;
   kind: SceneObjectKind;
   closestPoint: (point: Vec3) => ClosestPointResult;
@@ -1222,11 +1226,16 @@ const analyticEntities = (
         },
       };
     });
-  return [...shapes, ...surfaces];
+  const bounds = new Map([
+    ...snapshot.shapes.filter(shape => entityIds.has(shape.id)).map(shapeGeometryBounds),
+    ...snapshot.surfaces.filter(surface => entityIds.has(surface.id) && surface.kind === "plane").map(surfaceGeometryBounds),
+  ].map(box => [box.id, box]));
+  return [...shapes, ...surfaces].map(entity => ({ ...entity, bounds: bounds.get(entity.id) }));
 };
 
 class CadDistanceIndex {
   private readonly samples: CadSample[];
+  private readonly needsSamples: boolean;
   private readonly sampleTree?: KdTree;
   private readonly analytics: AnalyticEntity[];
   private readonly triangleIndex: TriangleDistanceIndex<DistanceTriangle>;
@@ -1244,6 +1253,9 @@ class CadDistanceIndex {
         : undefined;
     const entityIds = new Set(cad.entities.map(({ id }) => id));
     this.analytics = analyticEntities(snapshot, entityIds);
+    // Exact primitives and triangles need no nearest-sample search for display.
+    this.needsSamples = Boolean(focus) ||
+      this.analytics.length + cad.entities.filter(entity => entity.kind === "mesh").length < entityIds.size;
     const triangles = snapshot.meshes
       .filter((mesh) => entityIds.has(mesh.id))
       .flatMap((mesh) =>
@@ -1259,9 +1271,9 @@ class CadDistanceIndex {
     this.focus = focus;
   }
 
-  nearest(point: Vec3): CadDistanceMatch | undefined {
+  nearest(point: Vec3, display = false): CadDistanceMatch | undefined {
     let best: CadDistanceMatch | undefined;
-    const sampled = this.sampleTree?.nearest(point);
+    const sampled = display && !this.needsSamples ? undefined : this.sampleTree?.nearest(point);
     if (sampled) {
       const sample = this.samples[sampled.index]!;
       best = {
@@ -1271,7 +1283,25 @@ class CadDistanceIndex {
         distanceSquared: sampled.distanceSquared,
       };
     }
+    const triangle = this.triangleIndex.nearest(
+      point,
+      this.focus
+        ? (candidate) => pointInsideSpatialVolume(candidate, this.focus!.volume)
+        : undefined,
+    );
+    // Use the nearest triangle as a bound, but preserve the evaluator's
+    // assignment order on ties (sample, analytic primitive, then triangle).
+    let limit = Math.min(best?.distanceSquared ?? Infinity, triangle?.distanceSquared ?? Infinity);
     for (const entity of this.analytics) {
+      if (entity.bounds) {
+        const { min, max } = entity.bounds;
+        const x = Math.max(0, min[0] - point[0], point[0] - max[0]);
+        const y = Math.max(0, min[1] - point[1], point[1] - max[1]);
+        const z = Math.max(0, min[2] - point[2], point[2] - max[2]);
+        if (x * x + y * y + z * z > limit) {
+          continue;
+        }
+      }
       const candidate = entity.closestPoint(point);
       if (
         candidate.distanceSquared <
@@ -1279,6 +1309,7 @@ class CadDistanceIndex {
         (!this.focus ||
           pointInsideSpatialVolume(candidate.point, this.focus.volume))
       ) {
+        limit = Math.min(limit, candidate.distanceSquared);
         best = {
           ...candidate,
           entityId: entity.id,
@@ -1286,17 +1317,7 @@ class CadDistanceIndex {
         };
       }
     }
-    const triangle = this.triangleIndex.nearest(
-      point,
-      this.focus
-        ? (candidate) => pointInsideSpatialVolume(candidate, this.focus!.volume)
-        : undefined,
-    );
-    if (
-      triangle &&
-      triangle.distanceSquared <
-        (best?.distanceSquared ?? Number.POSITIVE_INFINITY)
-    ) {
+    if (triangle && triangle.distanceSquared < (best?.distanceSquared ?? Infinity)) {
       best = {
         point: triangle.point,
         distanceSquared: triangle.distanceSquared,
@@ -1396,15 +1417,11 @@ const worstRegions = (
     .slice(0, 8);
 };
 
-export const evaluateFit = (
-  cloud: PointCloudSample,
+export const prepareFitModel = (
   snapshot: CadgroundSnapshot,
   requestedOptions: FitEvaluationOptions = {},
   focus?: FitFocusScope,
-): FitAnalysis => {
-  if (cloud.points.length === 0 || cloud.totalPoints === 0) {
-    throw new Error("Fit evaluation requires a non-empty point cloud.");
-  }
+) => {
   const excluded = snapshot.regions.filter(region => region.mode === "exclude").flatMap(region => regionElements(region.membership));
   const excludedComponents = new Set(excluded.flatMap(item => item.kind === "components" ? item.ids : []));
   snapshot = { ...snapshot,
@@ -1415,8 +1432,6 @@ export const evaluateFit = (
       return masks.length ? { ...mesh, faces: mesh.faces.filter((_, id) => !masks.some(mask => pointRegionMaskHas(mask, id))) } : mesh;
     }).filter(mesh => mesh.faces.length > 0),
   };
-  const spacing = estimatePointSpacing(cloud.points);
-  const diagonal = cloudDiagonal(cloud.points);
   const options = resolvedOptions(requestedOptions);
   validateOptions(options);
 
@@ -1427,6 +1442,30 @@ export const evaluateFit = (
     focus,
   );
   const cadDistanceIndex = new CadDistanceIndex(snapshot, cad, focus);
+  return { snapshot, cad, cadDistanceIndex, focus, options, requestedOptions };
+};
+
+export const scanSupport = (cloud: PointCloudSample) =>
+  cloud.supportMesh ?? new KdTree(cloud.supportPoints ?? cloud.points);
+
+export const evaluateFit = (
+  cloud: PointCloudSample,
+  snapshot: CadgroundSnapshot,
+  requestedOptions: FitEvaluationOptions = {},
+  focus?: FitFocusScope,
+): FitAnalysis => evaluatePreparedFit(cloud, prepareFitModel(snapshot, requestedOptions, focus));
+
+export const evaluatePreparedFit = (
+  cloud: PointCloudSample,
+  model: ReturnType<typeof prepareFitModel>,
+  support = scanSupport(cloud),
+): FitAnalysis => {
+  if (cloud.points.length === 0 || cloud.totalPoints === 0) {
+    throw new Error("Fit evaluation requires a non-empty point cloud.");
+  }
+  const { snapshot, cad, cadDistanceIndex, focus, options, requestedOptions } = model;
+  const spacing = estimatePointSpacing(cloud.points);
+  const diagonal = cloudDiagonal(cloud.points);
   const cloudResiduals: number[] = [];
   const cadResiduals: number[] = [];
   const cloudByEntity = new Map<string, number[]>();
@@ -1447,7 +1486,6 @@ export const evaluateFit = (
       }
     }
 
-    const support = cloud.supportMesh ?? new KdTree(cloud.supportPoints ?? cloud.points);
     for (const sample of cad.samples) {
       const nearest = support.nearest(sample.point);
       const residual = nearest
@@ -1680,5 +1718,7 @@ export const evaluateFit = (
     result,
     cloudResiduals,
     cloudSourceIndices: [...cloud.sourceIndices],
+    cadSamples: cad.samples,
+    cadResiduals,
   };
 };
