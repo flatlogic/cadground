@@ -57,7 +57,7 @@ export async function hostedStorageStatus(socketPath: string): Promise<{
   return status as { tier: "free" | "pro"; storageUsed: number; storageLimit: number; availableBytes: number };
 }
 
-export const workspaceFileBytes = async (root: string): Promise<number> => {
+export const workspaceFileBytes = async (root: string, counted = new Set<string>()): Promise<number> => {
   let details;
   try {
     details = await lstat(root);
@@ -71,6 +71,13 @@ export const workspaceFileBytes = async (root: string): Promise<number> => {
     return 0;
   }
   if (!details.isDirectory()) {
+    if (details.nlink > 1) {
+      const key = `${details.dev}:${details.ino}`;
+      if (counted.has(key)) {
+        return 0;
+      }
+      counted.add(key);
+    }
     return details.size;
   }
   let names;
@@ -85,7 +92,7 @@ export const workspaceFileBytes = async (root: string): Promise<number> => {
   }
   let total = 0;
   for (const name of names) {
-    total += await workspaceFileBytes(resolve(root, name));
+    total += await workspaceFileBytes(resolve(root, name), counted);
   }
   return total;
 };

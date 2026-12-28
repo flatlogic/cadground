@@ -468,7 +468,7 @@ export class WorkspaceHub {
           if (!sceneDirectory.isDirectory()) {
             continue;
           }
-          for (const filename of ["latest.json", "previous.json"]) {
+          for (const filename of ["latest.json", "previous.json", "latest.json.gz", "previous.json.gz"]) {
             const candidatePath = resolve(
               scenesRoot,
               sceneDirectory.name,

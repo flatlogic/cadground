@@ -36,6 +36,7 @@ import {
 import {
   mkdir,
   mkdtemp,
+  open,
   link,
   lstat,
   realpath,
@@ -64,6 +65,9 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { constants as osConstants } from "node:os";
+import { promisify } from "node:util";
+import { gzip, gunzip } from "node:zlib";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
@@ -127,6 +131,7 @@ import {
   convertPointCloud,
   getConversionCapabilities,
   PointCloudConversionError,
+  sha256File,
 } from "../conversion/convertPointCloud";
 import {
   ensureBuiltinCopc,
@@ -163,6 +168,7 @@ import type {
   PoissonReconstructionControls,
 } from "../poisson/types";
 import {
+  createSceneExport,
   parseSceneExport,
   serializeSceneExport,
 } from "../persistence/sceneExchange";
@@ -241,6 +247,22 @@ interface SharedConversion {
   manifest: PointCloudConversionManifest;
   outputDirectory: string;
   manifestPath: string;
+}
+
+const compressScene = promisify(gzip);
+const decompressScene = promisify(gunzip);
+
+async function readSceneFile(path: string): Promise<string> {
+  if (path.endsWith(".gz")) {
+    const bytes = await decompressScene(await readFile(path), { maxOutputLength: MAX_BROWSER_MESSAGE_BYTES * 2 });
+    return bytes.toString("utf8");
+  }
+  return readFile(path, "utf8");
+}
+
+function quotaExceeded(error: unknown): boolean {
+  const failure = error as NodeJS.ErrnoException;
+  return failure.code === "EDQUOT" || failure.errno === -osConstants.errno.EDQUOT;
 }
 
 interface ConversionUpload {
@@ -510,6 +532,7 @@ export class SessionHub {
     string,
     CodexConversationService
   >();
+  private readonly modelPreparations = new Map<string, Promise<SharedSessionSnapshot>>();
   private readonly pendingSessionSaves = new Map<
     string,
     SharedSessionSnapshot
@@ -1888,8 +1911,7 @@ export class SessionHub {
     }
   }
 
-  private useSceneSession(session: SharedSessionSnapshot): void {
-    const key = sceneSourceKey(session.document.source);
+  private assertCanOpenScene(key: string): void {
     if (
       this.activeSceneKey !== undefined &&
       this.activeSceneKey !== key &&
@@ -1899,6 +1921,11 @@ export class SessionHub {
         `Scene ${this.activeSceneKey} has active work. Stop it before opening ${key}.`,
       );
     }
+  }
+
+  private useSceneSession(session: SharedSessionSnapshot): void {
+    const key = sceneSourceKey(session.document.source);
+    this.assertCanOpenScene(key);
     if (this.activeSceneKey !== undefined && this.activeSceneKey !== key) {
       this.sceneAtlas = undefined;
       this.reconstruction = undefined;
@@ -1988,23 +2015,17 @@ export class SessionHub {
             this.followSceneOnUnpinnedBrowsers(publishedSceneKey);
             if (existing) {
               this.useSceneSession(existing);
-              this.send(browser.socket, { kind: "scene.saved", revision: existing.revision });
-              this.broadcast({
-                kind: "session.apply",
-                session: structuredClone(existing),
-              });
-              return;
+            } else {
+              this.activateScene(message.document, browser);
             }
-            this.activateScene(message.document, browser);
-            this.send(browser.socket, { kind: "scene.saved", revision: this.session!.revision });
-            this.broadcast(
-              {
-                kind: "session.apply",
-                session: structuredClone(this.session!),
-                sourcePageId: message.pageId,
-              },
-              browser.socket,
-            );
+            const session = this.session!;
+            if (await this.confirmSceneSave(browser, session)) {
+              this.broadcast(
+                { kind: "session.apply", session: structuredClone(session), sourcePageId: existing ? undefined : message.pageId },
+                existing ? undefined : browser.socket,
+                publishedSceneKey,
+              );
+            }
             return;
           } else {
             this.useBrowserScene(browser);
@@ -2013,7 +2034,7 @@ export class SessionHub {
             return;
           }
           this.commitDocument(message.document, message.pageId);
-          this.send(browser.socket, { kind: "scene.saved", revision: this.session!.revision });
+          await this.confirmSceneSave(browser, this.session!);
         }
         return;
       case "scene.patch":
@@ -2027,7 +2048,7 @@ export class SessionHub {
             return;
           }
           this.commitScenePatch(message.document, message.pageId);
-          this.send(browser.socket, { kind: "scene.saved", revision: this.session!.revision });
+          await this.confirmSceneSave(browser, this.session!);
         }
         return;
       case "picture.publish":
@@ -2044,6 +2065,35 @@ export class SessionHub {
         }
         return;
     }
+  }
+
+  private async waitForSceneSave(session: SharedSessionSnapshot): Promise<void> {
+    const key = sceneSourceKey(session.document.source);
+    if (!this.sessionSaveQueued && this.pendingSessionSaves.has(key)) {
+      this.queueSessionSave(session);
+    }
+    if (this.sessionSaveQueued) {
+      await this.sessionSavePromise;
+    }
+  }
+
+  private async confirmSceneSave(browser: BrowserConnection, session: SharedSessionSnapshot): Promise<boolean> {
+    const key = sceneSourceKey(session.document.source);
+    try {
+      await this.waitForSceneSave(session);
+    } catch (error) {
+      if (browser.sceneKey !== key || this.sceneSessions.get(key) !== session) {
+        return false;
+      }
+      const reason = quotaExceeded(error) ? this.storageErrorMessage() : (error as Error).message;
+      this.send(browser.socket, { kind: "scene.saveFailed", revision: session.revision, error: `Scene changes were not saved. ${reason}` });
+      return false;
+    }
+    if (browser.sceneKey !== key || this.sceneSessions.get(key) !== session) {
+      return false;
+    }
+    this.send(browser.socket, { kind: "scene.saved", revision: session.revision });
+    return true;
   }
 
   private followSceneOnUnpinnedBrowsers(sceneKey: string): void {
@@ -2533,97 +2583,98 @@ export class SessionHub {
     }
   }
 
-  private async persistSession(
-    snapshot: SharedSessionSnapshot,
-  ): Promise<void> {
+  private async prepareModelScene(filename: string, inputPath: string, scene: string): Promise<SharedSessionSnapshot> {
+    const { createModelProject } = await import("../import/modelProject");
+    const file = new File([new Uint8Array(await readFile(inputPath))], filename);
+    const document = await createModelProject(file);
+    if (Buffer.byteLength(JSON.stringify(document)) + 1024 > MAX_BROWSER_MESSAGE_BYTES) {
+      throw new WorkspaceFileError(413, "The display geometry exceeds the editor’s 64 MiB scene-message limit. Export a smaller selection to open it as a model.");
+    }
+    const existing = this.sceneSessions.get(scene);
+    if (existing) {
+      return existing;
+    }
+    // A failed first save must never appear in setup, the catalog or a
+    // later browser session. A retry will prepare the original upload again.
+    this.assertCanOpenScene(scene);
+    const snapshot = { revision: 1, document };
+    await this.persistSession(snapshot);
+    return snapshot;
+  }
+
+  // Keep the existing format across restarts and Free-to-Pro moves.
+  private async sceneFileSuffix(directory: string, compressNew = false): Promise<string> {
+    let names: string[];
+    try {
+      names = await readdir(directory);
+    } catch (error) {
+      if (this.isMissingPath(error)) {
+        return ".json";
+      }
+      throw error;
+    }
+    if (names.includes("latest.json.gz") || names.includes("previous.json.gz")) {
+      return ".json.gz";
+    }
+    if (compressNew && !names.includes("latest.json") && !names.includes("previous.json")) {
+      return ".json.gz";
+    }
+    return ".json";
+  }
+
+  private async persistSession(snapshot: SharedSessionSnapshot): Promise<void> {
     if (!this.workspaceStateRoot) {
       return;
     }
-    const sceneDirectory = this.sceneStateDirectory(snapshot.document.source);
-    const latestPath = resolve(sceneDirectory, "latest.json");
-    const previousPath = resolve(sceneDirectory, "previous.json");
-    const temporaryPath = resolve(
-      sceneDirectory,
-      `.latest-${randomUUID()}.tmp`,
-    );
-    const serialized = serializeSceneExport(snapshot.document, {
-      sessionRevision: snapshot.revision,
-    });
-    await mkdir(sceneDirectory, { recursive: true });
+    const { source, scene } = snapshot.document;
+    const directory = this.sceneStateDirectory(source);
+    await mkdir(directory, { recursive: true });
+    const suffix = source.kind === "model"
+      ? await this.sceneFileSuffix(directory, this.uploadPolicy.tier === "free")
+      : ".json";
+    const options = { sessionRevision: snapshot.revision };
+    const bytes = suffix === ".json.gz"
+      ? await compressScene(JSON.stringify(createSceneExport(snapshot.document, options)), { level: 1 })
+      : serializeSceneExport(snapshot.document, options);
+    const temporary = resolve(directory, `.latest-${randomUUID()}.tmp`);
+    const key = sceneSourceKey(source);
+    const checkpoint = this.checkpointModelRevisions.get(key) !== scene.modelRevision;
+    const checkpointDir = resolve(directory, "model-checkpoints");
+    const checkpointTemp = resolve(checkpointDir, basename(temporary));
     try {
-      await writeFile(
-        temporaryPath,
-        serialized,
-        "utf8",
-      );
-      try {
-        await rename(latestPath, previousPath);
-      } catch (error) {
-        if (!this.isMissingPath(error)) {
-          throw error;
+      await writeFile(temporary, bytes, { flag: "wx" });
+      if (checkpoint) {
+        // Both paths are replaced by rename, so later camera saves leave
+        // the checkpoint intact without charging for the same mesh twice.
+        await mkdir(checkpointDir, { recursive: true });
+        if (this.uploadPolicy.tier === "free") {
+          await link(temporary, checkpointTemp);
+        } else {
+          await writeFile(checkpointTemp, bytes, { flag: "wx" });
         }
+        await this.rotateSceneFile(checkpointDir, suffix, checkpointTemp);
       }
-      await rename(temporaryPath, latestPath);
-      await this.persistModelCheckpoint(snapshot, serialized);
+      await this.rotateSceneFile(directory, suffix, temporary);
+      this.checkpointModelRevisions.set(key, scene.modelRevision);
     } catch (error) {
-      try {
-        await unlink(temporaryPath);
-      } catch (cleanupError) {
-        if (!this.isMissingPath(cleanupError)) {
-          console.error(
-            `[CADground workspace ${this.workspaceId}] Could not remove failed scene-save temporary file ${temporaryPath}.`,
-            cleanupError,
-          );
-        }
+      await rm(temporary, { force: true });
+      if (checkpoint) {
+        await rm(checkpointTemp, { force: true });
       }
       throw error;
     }
   }
 
-  private async persistModelCheckpoint(
-    snapshot: SharedSessionSnapshot,
-    serialized: string,
-  ): Promise<void> {
-    const key = sceneSourceKey(snapshot.document.source);
-    const modelRevision = snapshot.document.scene.modelRevision;
-    if (this.checkpointModelRevisions.get(key) === modelRevision) {
-      return;
-    }
-    const directory = resolve(
-      this.sceneStateDirectory(snapshot.document.source),
-      "model-checkpoints",
-    );
-    const latestPath = resolve(directory, "latest.json");
-    const previousPath = resolve(directory, "previous.json");
-    const temporaryPath = resolve(
-      directory,
-      `.latest-${randomUUID()}.tmp`,
-    );
-    await mkdir(directory, { recursive: true });
+  private async rotateSceneFile(directory: string, suffix: string, temporary: string): Promise<void> {
+    const latest = resolve(directory, "latest" + suffix);
     try {
-      await writeFile(temporaryPath, serialized, "utf8");
-      try {
-        await rename(latestPath, previousPath);
-      } catch (error) {
-        if (!this.isMissingPath(error)) {
-          throw error;
-        }
-      }
-      await rename(temporaryPath, latestPath);
-      this.checkpointModelRevisions.set(key, modelRevision);
+      await rename(latest, resolve(directory, "previous" + suffix));
     } catch (error) {
-      try {
-        await unlink(temporaryPath);
-      } catch (cleanupError) {
-        if (!this.isMissingPath(cleanupError)) {
-          console.error(
-            `[CADground workspace ${this.workspaceId}] Could not remove failed model-checkpoint temporary file ${temporaryPath}.`,
-            cleanupError,
-          );
-        }
+      if (!this.isMissingPath(error)) {
+        throw error;
       }
-      throw error;
     }
+    await rename(temporary, latest);
   }
 
   private sceneRoot(
@@ -2822,10 +2873,11 @@ export class SessionHub {
         );
       }
       this.sceneSessions.set(key, restored.session);
-      await this.restoreModelCheckpointRevision(
-        resolve(scenesRoot, entry.name, "scene"),
-        key,
-      );
+      // When recovering a previous save, the latest checkpoint can be
+      // the same damaged file. Rebuild it on the next save.
+      if (basename(restored.path).startsWith("latest.")) {
+        await this.restoreModelCheckpointRevision(restored.path, key);
+      }
       candidates.push({
         ...restored,
         modifiedAt: (await stat(restored.path)).mtimeMs,
@@ -2840,10 +2892,8 @@ export class SessionHub {
       if (!this.sceneSessions.has(legacyKey)) {
         this.sceneSessions.set(legacyKey, legacy.session);
         await this.persistSession(legacy.session);
-        const migratedPath = resolve(
-          this.sceneStateDirectory(legacy.session.document.source),
-          "latest.json",
-        );
+        const directory = this.sceneStateDirectory(legacy.session.document.source);
+        const migratedPath = resolve(directory, "latest" + await this.sceneFileSuffix(directory));
         candidates.push({
           session: legacy.session,
           path: migratedPath,
@@ -2873,12 +2923,13 @@ export class SessionHub {
     | { session: SharedSessionSnapshot; path: string }
     | undefined
   > {
-    const latestPath = resolve(sceneDirectory, "latest.json");
-    const previousPath = resolve(sceneDirectory, "previous.json");
+    const suffix = await this.sceneFileSuffix(sceneDirectory);
+    const latestPath = resolve(sceneDirectory, "latest" + suffix);
+    const previousPath = resolve(sceneDirectory, "previous" + suffix);
     let contents: string;
     let restoredPath = latestPath;
     try {
-      contents = await readFile(latestPath, "utf8");
+      contents = await readSceneFile(latestPath);
     } catch (error) {
       if (!this.isMissingPath(error)) {
         console.error(
@@ -2887,7 +2938,7 @@ export class SessionHub {
         );
       }
       try {
-        contents = await readFile(previousPath, "utf8");
+        contents = await readSceneFile(previousPath);
         restoredPath = previousPath;
       } catch (previousError) {
         if (
@@ -2917,7 +2968,7 @@ export class SessionHub {
         `[CADground workspace ${this.workspaceId}] ${latestPath} is invalid. Trying the previous scene.`,
         error,
       );
-      const previousContents = await readFile(previousPath, "utf8");
+      const previousContents = await readSceneFile(previousPath);
       restored = parseSceneExport(previousContents);
       restoredPath = previousPath;
     }
@@ -2937,17 +2988,17 @@ export class SessionHub {
   }
 
   private async restoreModelCheckpointRevision(
-    sceneDirectory: string,
+    scenePath: string,
     key: string,
   ): Promise<void> {
     const path = resolve(
-      sceneDirectory,
+      dirname(scenePath),
       "model-checkpoints",
-      "latest.json",
+      scenePath.endsWith(".gz") ? "latest.json.gz" : "latest.json",
     );
     let contents: string;
     try {
-      contents = await readFile(path, "utf8");
+      contents = await readSceneFile(path);
     } catch (error) {
       if (this.isMissingPath(error)) {
         return;
@@ -3069,10 +3120,52 @@ export class SessionHub {
         );
         continue;
       }
+      if (this.uploadPolicy.tier === "free" && conversionRoot === this.projectConversionRoot &&
+          manifest.backend?.name === "passthrough" && manifest.preview.path === `source/${manifest.source.name}`) {
+        try {
+          await this.shareExistingScan(entry.name, manifest.source);
+        } catch (error) {
+          // A scan can still be opened if reclaiming its duplicate storage failed.
+          console.error(`[CADground workspace ${this.workspaceId}] Could not share scan ${entry.name}.`, error);
+        }
+      }
       this.sharedClouds.set(entry.name, {
         path: previewPath,
         name: manifest.preview.name,
       });
+    }
+  }
+
+  // Older Free projects stored a second complete copy. Only replace the
+  // managed copy when both files still match the original conversion.
+  private async shareExistingScan(id: string, source: PointCloudConversionManifest["source"]): Promise<void> {
+    if (basename(source.name) !== source.name) {
+      return;
+    }
+    let upload: string;
+    try {
+      upload = await resolveWorkspacePath(this.projectRoot, `files/${source.name}`);
+    } catch (error) {
+      if (this.isMissingPath(error)) {
+        return; // The user removed the upload. The conversion is the only copy.
+      }
+      throw error;
+    }
+    const preserved = await resolveWorkspacePath(this.projectRoot, `.cadground/conversions/${id}/source/${source.name}`);
+    const original = await lstat(upload);
+    const copy = await lstat(preserved);
+    if (!original.isFile() || !copy.isFile() || original.dev !== copy.dev || original.ino === copy.ino ||
+        original.size !== source.byteLength || copy.size !== source.byteLength) {
+      return;
+    }
+    const temporary = resolve(dirname(preserved), `.share-${randomUUID()}.tmp`);
+    await link(upload, temporary);
+    try {
+      if (await sha256File(temporary) === source.sha256 && await sha256File(preserved) === source.sha256) {
+        await rename(temporary, preserved);
+      }
+    } finally {
+      await rm(temporary, { force: true });
     }
   }
 
@@ -6427,27 +6520,27 @@ export class SessionHub {
             const scene = `model:${filename}`;
             let session = this.sceneSessions.get(scene);
             if (!session) {
-              const { createModelProject } = await import("../import/modelProject");
-              const file = new File([new Uint8Array(await readFile(inputPath))], filename);
-              const document = await createModelProject(file);
-              // The browser opens a session by sending this document in a WebSocket hello.
-              if (Buffer.byteLength(JSON.stringify(document)) + 1024 > MAX_BROWSER_MESSAGE_BYTES) {
-                this.sendJson(response, 413, { ok: false, error: "The display geometry exceeds the editor’s 64 MiB scene-message limit. Export a smaller selection to open it as a model." });
-                return;
+              let preparation = this.modelPreparations.get(scene);
+              if (!preparation) {
+                preparation = this.prepareModelScene(filename, inputPath, scene);
+                this.modelPreparations.set(scene, preparation);
               }
-              // Preserve edits if another request opened this model during parsing.
-              session = this.sceneSessions.get(scene) ?? { revision: 1, document };
+              try {
+                session = await preparation;
+              } finally {
+                this.modelPreparations.delete(scene);
+              }
+            } else {
+              await this.waitForSceneSave(session);
             }
-            const needsSave = !this.sceneSessions.has(scene) || this.pendingSessionSaves.has(scene);
-            this.useSceneSession(session);
-            if (needsSave) {
-              this.queueSessionSave(session);
-            }
-            await this.sessionSavePromise;
+            this.useSceneSession(this.sceneSessions.get(scene) ?? session);
             this.sendJson(response, 201, { ok: true, scene });
             return;
           }
         } catch (error) {
+          if (quotaExceeded(error) || error instanceof WorkspaceFileError) {
+            throw error;
+          }
           this.sendJson(response, 422, { ok: false, status: "failed", error: error instanceof Error ? error.message : String(error) });
           return;
         }
@@ -6458,7 +6551,7 @@ export class SessionHub {
           result = await convertPointCloud({
             inputPath,
             outputDirectory,
-            sourceStrategy: "copy",
+            sourceStrategy: this.uploadPolicy.tier === "free" ? "link" : "copy",
           });
         } catch (error) {
           if (!(error instanceof PointCloudConversionError)) {
@@ -6926,11 +7019,11 @@ export class SessionHub {
       }
       this.sendJson(response, 404, { ok: false, error: "Not found." });
     } catch (error) {
-      const storageFull = (error as NodeJS.ErrnoException).code === "EDQUOT";
+      const storageFull = quotaExceeded(error);
       this.sendJson(response, storageFull ? 413 : error instanceof ChatSubmissionConflict ? 409 : error instanceof UploadPolicyError || error instanceof WorkspaceFileError ? error.status : 503, {
         ok: false,
         error:
-          storageFull ? "Your project file storage allowance is full. Delete project files to free space."
+          storageFull ? this.storageErrorMessage()
             : error instanceof Error ? error.message : "Session hub request failed.",
       });
     }
@@ -7158,17 +7251,19 @@ export class SessionHub {
         callback(null, chunk);
       },
     });
+    const temporary = resolve(directory, `.geometry-${randomUUID()}.tmp`);
     try {
       await pipeline(
-        request,
+        Readable.from(request.iterator({ destroyOnReturn: false })),
         limiter,
-        createWriteStream(path, { flags: "w" }),
+        createWriteStream(temporary, { flags: "wx" }),
       );
       if (receivedBytes === 0) {
         throw new Error("The geometry asset is empty.");
       }
+      await rename(temporary, path);
     } catch (error) {
-      await unlink(path).catch(() => undefined);
+      await rm(temporary, { force: true });
       throw error;
     }
     const details = await stat(path);
@@ -7537,6 +7632,70 @@ export class SessionHub {
     await pipeline(createReadStream(asset.path), response);
   }
 
+  private storageErrorMessage(): string {
+    const limit = this.uploadPolicy.tier === "free" ? "the Free project's 100 MB storage limit" : "your project storage limit";
+    return `This operation exceeds ${limit}. Free up space in Files and retry.`;
+  }
+
+  // Open / convert can send a scan already saved by the project launcher.
+  // Pin the original while comparing. A different file, even of the same
+  // name and size, still goes through the normal upload and quota checks.
+  private async conversionBody(
+    request: IncomingMessage,
+    name: string,
+    path: string,
+  ): Promise<AsyncIterable<Buffer> | undefined> {
+    const chunks = request.iterator({ destroyOnReturn: false });
+    if (this.uploadPolicy.tier !== "free") {
+      return chunks;
+    }
+    const candidate = resolve(dirname(path), "original");
+    const length = Number(request.headers["content-length"]);
+    try {
+      const file = await resolveWorkspacePath(this.projectRoot, `files/${name}`);
+      const details = await lstat(file);
+      if (!details.isFile() || details.size === 0 || details.size !== length) {
+        return chunks;
+      }
+      await link(file, candidate);
+    } catch (error) {
+      if (this.isMissingPath(error)) {
+        return chunks;
+      }
+      throw error;
+    }
+
+    const original = await open(candidate, "r");
+    try {
+      let matched = 0;
+      while (true) {
+        const { value, done } = await chunks.next();
+        if (done) {
+          if (matched !== length) {
+            throw new WorkspaceFileError(400, "The scan upload was incomplete.");
+          }
+          await rename(candidate, path);
+          return;
+        }
+        const buffer = Buffer.allocUnsafe(value.length);
+        const { bytesRead } = await original.read(buffer);
+        if (bytesRead !== value.length || !buffer.equals(value)) {
+          // Replay the matching prefix without buffering the whole scan.
+          return (async function* () {
+            if (matched > 0) {
+              yield* createReadStream(candidate, { end: matched - 1 });
+            }
+            yield value;
+            yield* chunks;
+          })();
+        }
+        matched += bytesRead;
+      }
+    } finally {
+      await original.close();
+    }
+  }
+
   private async receiveConversionUpload(
     request: IncomingMessage,
   ): Promise<ConversionUpload> {
@@ -7596,7 +7755,6 @@ export class SessionHub {
     );
     const path = resolve(uploadDirectory, name);
     const outputDirectory = resolve(this.projectConversionRoot, id);
-    const storage = await this.reserveUploadStorage(request);
     let receivedBytes = 0;
     const limiter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
@@ -7614,14 +7772,17 @@ export class SessionHub {
     });
     try {
       await mkdir(uploadDirectory, { recursive: true });
-      await pipeline(
-        Readable.from(request.iterator({ destroyOnReturn: false })),
-        storage.limiter,
-        limiter,
-        createWriteStream(path, { flags: "wx" }),
-      );
-      if (receivedBytes === 0) {
-        throw new Error("The point-cloud upload must not be empty.");
+      const body = await this.conversionBody(request, name, path);
+      if (body) {
+        const storage = await this.reserveUploadStorage(request);
+        try {
+          await pipeline(Readable.from(body), storage.limiter, limiter, createWriteStream(path, { flags: "wx" }));
+          if (receivedBytes === 0) {
+            throw new Error("The point-cloud upload must not be empty.");
+          }
+        } finally {
+          storage.release();
+        }
       }
     } catch (error) {
       try {
@@ -7633,8 +7794,6 @@ export class SessionHub {
         );
       }
       throw error;
-    } finally {
-      storage.release();
     }
     return {
       id,

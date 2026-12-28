@@ -217,6 +217,18 @@ describe("saving scene changes", () => {
     } };
   }
 
+  it("reports failed persistence and allows another save at the in-memory revision", async () => {
+    const e = await editor();
+    try {
+      e.change(1);
+      e.socket.receive({ kind: "scene.saveFailed", revision: 2, error: "Scene changes were not saved." });
+      await vi.waitFor(() => expect(e.onSaveError).toHaveBeenCalledWith("Scene changes were not saved."));
+      expect(e.current().scene.camera.position).toEqual([1, 0, 0]);
+      e.change(2);
+      expect(JSON.parse(e.socket.sent[2]!)).toMatchObject({ kind: "scene.patch", baseRevision: 2 });
+    } finally { e.client.stop(); }
+  });
+
   it("coalesces rapid changes and sends the next edit at the acknowledged revision", async () => {
     const e = await editor();
     try {

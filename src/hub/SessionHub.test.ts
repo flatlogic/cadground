@@ -114,7 +114,7 @@ const openSocket = (url: string): Promise<WebSocket> =>
     socket.on("message", raw => {
       const message = JSON.parse(raw.toString());
       if (message.session) revision = message.session.revision;
-      if (message.kind === "session.patch" || message.kind === "scene.saved") revision = message.revision;
+      if (message.kind === "session.patch" || message.kind === "scene.saved" || message.kind === "scene.saveFailed") revision = message.revision;
     });
     const send = socket.send.bind(socket);
     socket.send = ((raw: string) => {
@@ -793,6 +793,45 @@ describe("SessionHub", () => {
     expect(await restored.text()).toBe(
       "ply\nformat ascii 1.0\nend_header\n",
     );
+  });
+
+  it("acknowledges scene edits only after persistence and lets the browser retry a failed write", async () => {
+    cloudRoot = await mkdtemp(join(tmpdir(), "cadground-save-retry-"));
+    hub = new SessionHub("127.0.0.1", 0, join(cloudRoot, "clouds"), undefined,
+      join(cloudRoot, "conversions"), undefined, undefined, undefined, "test", join(cloudRoot, "workspace"));
+    await hub.start();
+    const browser = await openSocket(hub.origin.replace("http", "ws") + "/ws");
+    sockets.push(browser);
+    const bootstrap = nextMessage(browser, "session.bootstrap");
+    const pageId = "save-retry";
+    browser.send(JSON.stringify({
+      kind: "hello", protocolVersion: BROWSER_PROTOCOL_VERSION, pageId, document: documentFor("demo", "Original"),
+    }));
+    await bootstrap;
+    const owner = hub as unknown as { sessionSavePromise: Promise<void>; persistSession(): Promise<void> };
+    await owner.sessionSavePromise;
+    const quota = Object.assign(new Error("Unknown system error -122, write"), { errno: -122 });
+    const persist = vi.spyOn(owner, "persistSession").mockRejectedValueOnce(quota);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const saves: string[] = [];
+    browser.on("message", data => saves.push(JSON.parse(data.toString()).kind));
+    const edit = JSON.stringify({ kind: "scene.publish", pageId, document: documentFor("demo", "Edited") });
+    try {
+      const failed = nextMessage(browser, "scene.saveFailed");
+      browser.send(edit);
+      expect(await failed).toMatchObject({ revision: 2, error: expect.stringContaining("storage limit") });
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("Scene persistence failed"), quota);
+      const saved = nextMessage(browser, "scene.saved");
+      browser.send(edit);
+      expect(await saved).toMatchObject({ revision: 2 });
+      expect(saves).toEqual(["scene.saveFailed", "scene.saved"]);
+      expect(persist).toHaveBeenCalledTimes(2);
+      const file = join(cloudRoot, "workspace/scenes/builtin--demo/scene/latest.json");
+      expect(parseSceneExport(await readFile(file, "utf8")).document.scene.pointCloud?.name).toBe("Edited");
+    } finally {
+      log.mockRestore();
+      persist.mockRestore();
+    }
   });
 
   it("stores local binary point-geometry assets", async () => {

@@ -1,11 +1,21 @@
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
+import { BROWSER_PROTOCOL_VERSION } from "../bridge/protocol";
+import { CadgroundEngine } from "../core/CadgroundEngine";
 import { SessionHub } from "./SessionHub";
+import { workspaceFileBytes } from "./workspaceFiles";
 import * as projectSetup from "./projectSetup";
 import { createMinimalGlb } from "../testing/createMinimalGlb";
 import { demoSceneById } from "../demoScenes";
+
+vi.mock("node:fs/promises", async importOriginal => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...original, writeFile: vi.fn(original.writeFile), rename: vi.fn(original.rename) };
+});
 
 // Exercise paired-file copying independently of which public demos are offered.
 vi.mock("../demoScenes", async (importOriginal) => {
@@ -57,6 +67,8 @@ describe("current-project initialization", () => {
   afterEach(async () => {
     await hub.stop();
     await rm(root, { recursive: true, force: true });
+    vi.mocked(writeFile).mockReset();
+    vi.mocked(rename).mockReset();
     vi.unstubAllEnvs();
   });
 
@@ -124,6 +136,135 @@ describe("current-project initialization", () => {
       expect(document.scene.objects[0].importedModel.importWarnings).toEqual([expect.stringContaining("Omitted 1")]);
     }
   });
+
+  it("publishes a Free OBJ only after a successful disk save and restores it after retry", async () => {
+    await hub.stop();
+    vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "test-free");
+    await start();
+    const obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3\nf 1 3 4\n";
+    await upload("part.obj", obj);
+    vi.mocked(writeFile).mockRejectedValueOnce(Object.assign(new Error("Unknown system error -122, write"), {
+      errno: -122, code: "Unknown system error -122",
+    }));
+    const failed = await openFile("part.obj");
+    expect(failed.status).toBe(413);
+    expect((await failed.json()).error).toContain("100 MB");
+    expect(await status()).toMatchObject({ initialized: false });
+    expect((await (await fetch(`${hub.origin}/conversions`)).json()).savedScenes).toEqual([]);
+    const model = () => fetch(`${hub.origin}/project-scene?scene=model:part.obj`);
+    expect((await model()).status).toBe(404);
+    expect(await readFile(join(root, "data/project/files/part.obj"), "utf8")).toBe(obj);
+    await hub.stop();
+    await start();
+    expect(await status()).toMatchObject({ initialized: false });
+    expect((await openFile("part.obj")).status).toBe(201);
+    const dir = join(root, "data/scenes/model--part%2Eobj/scene");
+    const saved = await stat(join(dir, "latest.json.gz"));
+    expect((await stat(join(dir, "model-checkpoints/latest.json.gz"))).ino).toBe(saved.ino);
+    await hub.stop();
+    vi.unstubAllEnvs();
+    await start();
+    const mesh = (await (await model()).json()).document.scene.meshes[0];
+    expect(mesh.vertices).toHaveLength(4);
+    expect(mesh.faces).toEqual([[0, 1, 2], [0, 2, 3]]);
+  });
+
+  it("stores an uploaded Free scan once across project setup and later conversions", async () => {
+    await hub.stop();
+    vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "test-free");
+    await start();
+    const filename = "scan.pcd";
+    const header = "VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 30000\nHEIGHT 1\nPOINTS 30000\nDATA ascii\n";
+    const source = header + "0 0 0\n".repeat(29_999) + "1 0 0\n";
+    await upload(filename, source);
+    const first = await (await openFile(filename)).json();
+    const convert = async (body: string) => {
+      const result = await fetch(`${hub.origin}/conversions`, {
+        method: "POST", headers: { "X-CADground-Filename": filename }, body,
+      });
+      expect(result.status).toBe(201);
+      return result.json();
+    };
+    const again = await convert(source);
+    const project = join(root, "data/project");
+    const original = await stat(join(project, "files", filename));
+    const preserved = (id: string) => join(project, ".cadground/conversions", id, "source", filename);
+    for (const { id } of [first, again]) {
+      expect((await stat(preserved(id))).ino).toBe(original.ino);
+    }
+    expect(await workspaceFileBytes(project)).toBeLessThan(2 * original.size);
+
+    const other = source.replace("1 0 0", "2 0 0");
+    const changed = await convert(other);
+    expect(await readFile(preserved(changed.id), "utf8")).toBe(other);
+    expect(await readFile(preserved(first.id), "utf8")).toBe(source);
+    expect((await fetch(`${hub.origin}/workspace-files?path=project/files/scan.pcd`, { method: "DELETE" })).status).toBe(200);
+    await upload(filename, other);
+    await hub.stop();
+    await start();
+    for (const { previewUrl } of [first, again]) {
+      expect(await (await fetch(hub.origin + previewUrl)).text()).toBe(source);
+    }
+    expect(await (await fetch(hub.origin + changed.previewUrl)).text()).toBe(other);
+  });
+
+  it("explains a failed Free geometry write and keeps the previous capture", async () => {
+    await hub.stop();
+    vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "test-free");
+    await start();
+    await upload("scan.ply", ply);
+    const { id } = await (await openFile("scan.ply", "scan")).json();
+    const browser = new WebSocket(hub.origin.replace("http", "ws") + "/ws");
+    await once(browser, "open");
+    browser.send(JSON.stringify({
+      kind: "hello", protocolVersion: BROWSER_PROTOCOL_VERSION, pageId: "capture", sceneId: "upload:" + id,
+      document: {
+        source: { kind: "shared-file", id, name: "scan.ply" },
+        scene: { ...new CadgroundEngine().snapshot(), pointCloud: { name: "scan.ply", pointCount: 3 } },
+      },
+    }));
+    await once(browser, "message");
+    await (hub as unknown as { sessionSavePromise: Promise<void> }).sessionSavePromise;
+    browser.close();
+    const capture = (body: string) => fetch(hub.origin + "/geometry/pictures/capture", {
+      method: "PUT", headers: { "X-CADground-Point-Count": "3" }, body,
+    });
+    const first = await capture(ply);
+    expect(first.status).toBe(200);
+    const { asset } = await first.json();
+    vi.mocked(rename).mockRejectedValueOnce(Object.assign(new Error("Unknown system error -122"), { errno: -122 }));
+    const failed = await capture("replacement");
+    expect(failed.status).toBe(413);
+    expect((await failed.json()).error).toContain("100 MB");
+    expect(await readFile(asset.path, "utf8")).toBe(ply);
+  });
+
+  it("reclaims old Free scan copies only when both files match the conversion", async () => {
+    const source = "VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\nWIDTH 1\nHEIGHT 1\nPOINTS 1\nDATA ascii\n0 0 0\n";
+    const other = source.replace("0 0 0", "1 0 0");
+    const project = join(root, "data/project");
+    const copies = [];
+    // The local tier still makes the same separate copies as older Free versions.
+    for (const name of ["same.pcd", "replaced.pcd", "changed.pcd", "deleted.pcd"]) {
+      await upload(name, source);
+      const { id } = await (await openFile(name)).json();
+      const original = join(project, "files", name);
+      const copy = join(project, ".cadground/conversions", id, "source", name);
+      expect((await stat(original)).ino).not.toBe((await stat(copy)).ino);
+      copies.push({ name, original, copy });
+    }
+    await hub.stop();
+    await writeFile(copies[1]!.original, other);
+    await writeFile(copies[2]!.copy, other);
+    await rm(copies[3]!.original);
+    vi.stubEnv("CADGROUND_FREE_ORGANIZATION_ID", "test-free");
+    await start();
+    expect((await stat(copies[0]!.original)).ino).toBe((await stat(copies[0]!.copy)).ino);
+    expect(await readFile(copies[1]!.copy, "utf8")).toBe(source);
+    expect(await readFile(copies[2]!.copy, "utf8")).toBe(other);
+    expect(await readFile(copies[3]!.copy, "utf8")).toBe(source);
+  });
+
   it("keeps malformed models out of project setup and preserves the original file", async () => {
     await upload("bad.stl", "missing triangle coordinates");
     expect((await openFile("bad.stl")).status).toBe(422);

@@ -587,6 +587,7 @@ export type HubBrowserMessage =
   | SessionApply
   | SessionPatch
   | SceneSaved
+  | { kind: "scene.saveFailed"; revision: number; error: string }
   | SceneConflict
   | TraceRecord
   | PictureRecord

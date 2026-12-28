@@ -122,6 +122,7 @@ const geometryPart = (
   count: number,
   name: string,
   material: Material | undefined,
+  indexPositions = false,
 ): ParsedModelPart | undefined => {
   const position = geometry.getAttribute("position");
   if (!position || position.count === 0) {
@@ -139,19 +140,24 @@ const geometryPart = (
     return undefined;
   }
 
-  const sourceToPartIndex = new Map<number, number>();
+  const sourceToPartIndex = new Map<number | string, number>();
   const vertices: Vec3[] = [];
   const faces: number[][] = [];
   const point = new Vector3();
   const localIndex = (sourceIndex: number): number => {
-    const existing = sourceToPartIndex.get(sourceIndex);
+    // OBJLoader expands every face corner. Reuse identical coordinates
+    // within this part only, without rounding or changing triangle order.
+    const key = indexPositions
+      ? `${position.getX(sourceIndex)},${position.getY(sourceIndex)},${position.getZ(sourceIndex)}`
+      : sourceIndex;
+    const existing = sourceToPartIndex.get(key);
     if (existing !== undefined) {
       return existing;
     }
     point.fromBufferAttribute(position, sourceIndex).applyMatrix4(matrix);
     const created = vertices.length;
     vertices.push([point.x, point.y, point.z]);
-    sourceToPartIndex.set(sourceIndex, created);
+    sourceToPartIndex.set(key, created);
     return created;
   };
   for (let triangle = 0; triangle < triangleCount; triangle += 1) {
@@ -172,7 +178,7 @@ const geometryPart = (
   };
 };
 
-const partsFromObject = (root: Object3D): ParsedModelPart[] => {
+const partsFromObject = (root: Object3D, indexPositions = false): ParsedModelPart[] => {
   root.updateWorldMatrix(true, true);
   const parts: ParsedModelPart[] = [];
   let unnamedPart = 1;
@@ -230,6 +236,7 @@ const partsFromObject = (root: Object3D): ParsedModelPart[] => {
           group.count,
           suffixes.length > 0 ? `${baseName} · ${suffixes.join(" · ")}` : baseName,
           material,
+          indexPositions,
         );
         if (part) {
           parts.push(part);
@@ -397,7 +404,7 @@ export const parseModelFile = async (file: File): Promise<ParsedModel> => {
     parts = partsFromObject(gltf.scene);
   } else if (format === "obj") {
     const object = new OBJLoader().parse(await file.text()) as Group & { materialLibraries: string[] };
-    parts = partsFromObject(object);
+    parts = partsFromObject(object, true);
     if (object.materialLibraries.length > 0) {
       warnings.push(`External OBJ materials are not imported (${object.materialLibraries.join(", ")}). Geometry uses default colors. Use a GLB with embedded materials to retain material colors.`);
     }

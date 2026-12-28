@@ -239,6 +239,14 @@ export class AgentBridgeClient {
         }
         return;
       }
+      case "scene.saveFailed":
+        // The hub still has this revision in memory. Keep the user's local
+        // changes and let the next edit retry without claiming it was saved.
+        this.saving = false;
+        this.revision = message.revision;
+        this.pendingDocument = undefined;
+        this.reportSaveError(message.error);
+        return;
       case "scene.conflict":
         this.saving = false;
         this.pendingDocument = undefined;
@@ -293,6 +301,7 @@ export class AgentBridgeClient {
 
   private rejectPendingChanges(): void {
     if (this.saving || this.pendingDocument) {
+      this.saving = false;
       this.pendingDocument = undefined;
       this.reportSaveError("Another editor saved this scene while you were editing. Your pending changes were not saved; review the latest scene and retry.");
     }

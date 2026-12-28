@@ -150,7 +150,7 @@ export interface ConvertPointCloudOptions {
   outputDirectory: string;
   maxPreviewPoints?: number;
   localizePreview?: boolean;
-  sourceStrategy?: "copy" | "move";
+  sourceStrategy?: "copy" | "move" | "link";
   pdalPath?: string | null;
   onProgress?: (message: string) => void;
 }

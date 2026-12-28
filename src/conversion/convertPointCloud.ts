@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { constants } from "node:fs";
 import {
   copyFile,
+  link,
   mkdir,
   readdir,
   rename,
@@ -76,7 +77,7 @@ export class PointCloudConversionError extends Error {
 const portableRelativePath = (value: string): string =>
   value.split(sep).join("/");
 
-const sha256File = async (path: string): Promise<string> => {
+export const sha256File = async (path: string): Promise<string> => {
   const hash = createHash("sha256");
   await new Promise<void>((resolveHash, rejectHash) => {
     const stream = createReadStream(path);
@@ -179,7 +180,7 @@ const moveFile = async (source: string, destination: string): Promise<void> => {
 const preserveSource = async (
   inputPath: string,
   outputDirectory: string,
-  strategy: "copy" | "move",
+  strategy: "copy" | "move" | "link",
 ): Promise<{
   bundle: PreservedBundle;
   warnings: string[];
@@ -199,6 +200,10 @@ const preserveSource = async (
     const destination = join(sourceRoot, candidate.relativePath);
     if (strategy === "move") {
       await moveFile(candidate.absolutePath, destination);
+    } else if (strategy === "link") {
+      // Free uploads and their conversion sources share a quota. Each path
+      // must survive removal or replacement of the other.
+      await link(candidate.absolutePath, destination);
     } else {
       await cloneFile(candidate.absolutePath, destination);
     }
